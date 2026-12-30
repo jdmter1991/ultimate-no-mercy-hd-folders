@@ -45,6 +45,7 @@ int32_t arcade_announce_zbuf_wanted_native();
 uint32_t arcade_announce_zdl_orig_native(uint32_t dl);
 
 namespace native {
+void forge_entrance_music(bool active);
 s32 media_tron_frame_direct(s32 v, s32 k, u32 dest, s32 rom, s32* time_out);
 s32 media_entrance_song_plays_direct(u32 id, s32 c);
 void close_scene_build(s32 arg0, s32 arg1, P<void> arg2);
@@ -1062,6 +1063,22 @@ inline u32 vid_buf_at(int k) { return k ? TRON_FRAME_B : TRON_FRAME; }
 // plays the video itself, only prepares a blank placeholder frame.
 void tron_main_impl() {
     tron_songless_entrance();
+    // Full entrances silence the previous BGM several times as the shot changes.
+    // Keep host playback owned by the active walker until that walk actually ends.
+    if (std::getenv("WCW_FORGE_LIBRARY")) {
+        const int st=active_entrance_step(), who=static_cast<int>(nm::entering_entrant());
+        int id=-1;
+        if (st>=3 && st<=25 && (st-3)%6<=4 && who>=0 && who<4 &&
+            static_cast<s32>(nm::front_end_mode())==0 && !tron_story_on_impl()) {
+            const u32 wid=static_cast<u32>(static_cast<s32>(nm::ptr<s32>(nm::addr::match_slot_superstars)[who]));
+            id=static_cast<s32>(call_roster_folder_number(wid & 0xFFFFu));
+        }
+        const int type=id<0?0:(static_cast<int>(nm::ptr<s32>(nm::addr::match_slot_costumes)[who])&3);
+        const int bits=arcade_entrance_media_native(id,type<<4,3);
+        native::forge_entrance_music(bits>0 && (bits&NATIVE_THEME));
+        if(bits>0){native_bits()=bits;music_on()=1;}
+        if(bits<0){native_bits()=0;music_on()=0;}
+    }
     if (tron_mode() != TM_VIDEO) return;
     if ((static_cast<s32>(native_bits()) & NATIVE_VIDEO) && static_cast<s32>(music_on()) && !tron_story_on_impl()) {
         // Host-rendered video: fill the palette and pixels with a blank frame once.

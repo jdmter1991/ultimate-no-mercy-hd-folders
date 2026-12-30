@@ -16,6 +16,10 @@
 #include "nm_views.h"
 #include "native_hd.h"
 
+extern uint32_t forge_pack_capacity();
+extern unsigned forge_select_hd(unsigned,bool);
+extern void forge_fill_slot(uint8_t*, uint32_t, unsigned, uint32_t);
+extern void forge_set_texture_slot(int, unsigned);
 namespace arcade_view {
 void set_hd_pack(int man, uint32_t addr);
 }
@@ -45,7 +49,7 @@ constexpr int HD_SLOTS         = 16;   // Fits cleanly inside HD_STUBS 0x806CC00
 constexpr int HD_BONE_N        = 28;
 constexpr int HD_JOINTS        = 15;
 constexpr int HD_HELPERS_MAX   = 8;
-constexpr int HD_MODELS_MAX    = 16;
+constexpr int HD_MODELS_MAX    = 2048;
 constexpr int PACK_COUNT       = 2;
 constexpr float HD_SUB         = 16.0f;
 
@@ -104,6 +108,7 @@ HdModel g_models[HD_MODELS_MAX];
 int g_models_n = 0;
 bool g_models_init = false;
 
+u32 forge_base[HD_SLOTS]{};
 u32 g_vtx_at[HD_SLOTS]{};
 u32 g_dl_at[HD_SLOTS]{};
 u32 g_desc_at[HD_SLOTS]{};
@@ -192,6 +197,7 @@ void models_ready() {
         if (g_models[i].desc_bytes > desc_max) desc_max = g_models[i].desc_bytes;
     }
     for (int s = 0; s < HD_SLOTS; s++) {
+        if (auto bytes=forge_pack_capacity()) forge_base[s]=arcade_packs_reserve(lift_rdram,bytes);
         g_vtx_at[s]  = arcade_packs_reserve(lift_rdram, vtx_max);
         g_dl_at[s]   = arcade_packs_reserve(lift_rdram, dl_max);
         g_desc_at[s] = arcade_packs_reserve(lift_rdram, desc_max);
@@ -222,8 +228,14 @@ void write_stub(u32 o, u32 list, bool z) {
 // display list (descriptor and FD-opcode operands) and descriptor table to this slot's buffers
 // and the pack base, then writes both stub variants for every bone that has a list.
 void build_slot(int s, const HdModel* M) {
-    const u32 pack_base = arcade_packs_address(lift_rdram, M->pack);
-    arcade_view::set_hd_pack(static_cast<int>(M - g_models), pack_base);
+    const u32 pack_base = forge_base[s] ? forge_base[s] : arcade_packs_address(lift_rdram, M->pack);
+    if (forge_base[s]) {
+        unsigned id=unsigned(M-g_models);
+        forge_fill_slot(lift_rdram,pack_base,id,forge_pack_capacity());
+        forge_set_texture_slot(s,id);
+        arcade_view::set_hd_pack(s,pack_base);
+        fprintf(stderr,"[forge] slot %d bound outfit %u\n",s,id);
+    } else arcade_view::set_hd_pack(static_cast<int>(M - g_models), pack_base);
 
     const P<u32> vtx_src = nm::ptr<u32>(pack_base + M->vtx_off);
     // Copy the model's vertex data word-for-word into this slot's private vertex buffer.
@@ -236,12 +248,15 @@ void build_slot(int s, const HdModel* M) {
     // FD-opcode operands onto the pack base.
     const nm::view::GfxView dl_src(pack_base + M->dl_off);
     const nm::view::GfxView dl_dst(g_dl_at[s]);
+    unsigned accessory=0;
     for (u32 i = 0; i < M->dl_bytes / nm::view::GfxView::kStride; i++) {
         const u32 w0 = dl_src[i].w0_u();
         u32 w1 = dl_src[i].w1_u();
         const u32 op = w0 >> 24;
         if (w0 == 0x64000034u) w1 += g_desc_at[s];
         else if (op == 0xFDu) w1 += pack_base;
+        else if (forge_base[s] && w0==0x64000102u)
+            w1=0x80000000u|(w1&0xffffffu)|((31-((s*3+accessory++)%24))<<24);
         dl_dst[i].w0_u() = w0;
         dl_dst[i].w1_u() = w1;
     }
@@ -430,7 +445,7 @@ void update_hand(int s, int side, int shape) {
     g_shown[s][side] = static_cast<s16>(shape);
     const int k = side ? 17 : 9;
     const HdModel* M = g_slot_model[s];
-    const u32 pack_base = arcade_packs_address(lift_rdram, M->pack);
+    const u32 pack_base = forge_base[s] ? forge_base[s] : arcade_packs_address(lift_rdram, M->pack);
     const u32 e  = pack_base + M->ha_off + (side ? M->hand_r * 20u : 0u);
     const u32 n  = side ? M->hand_l : M->hand_r;
     const u32 vb = g_vtx_at[s] + M->bones[k * 6 + 2];
@@ -496,14 +511,19 @@ void hd_frame(s32) {
         if (!is_game_ptr(it1)) continue;
         // Pick the model index from the flag word and rebuild the slot if its descriptor or model changed.
         {
-            const u32 mi = (static_cast<u32>(nm::ref<u32>(desc + SKEL_WM_FLAGS)) & SKEL_WM_HD_MODEL) >> SKEL_WM_HD_MODEL_AT;
             models_ready();
+            const auto flags=static_cast<u32>(nm::ref<u32>(desc+SKEL_WM_FLAGS));
+            const u32 mi = forge_base[s] ? ((flags>>8)&0xffffu) : ((flags&SKEL_WM_HD_MODEL)>>SKEL_WM_HD_MODEL_AT);
             if (mi >= static_cast<u32>(g_models_n)) {
                 g_slot_desc[s] = 0u;
                 continue;
             }
-            const HdModel* M_ = &g_models[mi];
+            const bool walking=static_cast<s32>(nm::front_end_mode())==0 && static_cast<s16>(nm::menu_screen())==42;
+            const auto pose=forge_base[s]?forge_select_hd(mi,walking):mi;
+            if(pose>=static_cast<u32>(g_models_n))continue;
+            const HdModel* M_ = &g_models[pose];
             if (g_slot_desc[s] != desc || g_slot_model[s] != M_) {
+                if(pose!=mi)fprintf(stderr,"[forge] single skinned entrance outfit %u -> %u in slot %d\n",mi,pose,s);
                 build_slot(s, M_);
                 g_slot_desc[s] = desc;
                 g_slot_model[s] = M_;
@@ -548,7 +568,7 @@ void hd_frame(s32) {
         }
 
         // Blend the shared (multi-bone) vertices into the slot's vertex buffer.
-        const u32 pack_base = arcade_packs_address(lift_rdram, M->pack);
+        const u32 pack_base = forge_base[s] ? forge_base[s] : arcade_packs_address(lift_rdram, M->pack);
         arcade_hd_blend_native(lift_rdram, M->bones, pack_base + M->bl_off, g_vtx_at[s], &g_m[0][0], M->valid_bones_mask);
 
         // Choose the finger shapes for both hands from the slot's hand-pose byte.

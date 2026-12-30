@@ -253,3 +253,17 @@ void arcade_packs_register_exports() {
     recomp::overlays::register_base_export("recomp_arcade_pack_reserve", pack_reserve);
     recomp::overlays::register_base_export("recomp_arcade_pack_load", pack_load);
 }
+
+extern std::filesystem::path forge_pack_path(unsigned, bool);
+void forge_fill_slot(uint8_t* rdram, uint32_t where, unsigned id, uint32_t bytes) {
+    auto path=forge_pack_path(id,false);
+    std::ifstream input(path,std::ios::binary|std::ios::ate);
+    if (!input || input.tellg()<24576 || uint64_t(input.tellg())%4 || uint64_t(input.tellg())>bytes)
+        give_up("Forge model missing or changed");
+    std::vector<uint32_t> words((size_t(input.tellg())+3)/4);
+    auto len=input.tellg();
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(words.data()),std::streamsize(len))) give_up("Incomplete Forge model");
+    for(auto& word: words) word=__builtin_bswap32(word);
+    memcpy(rdram+(where-nm::host::mem_addr::rdram_base),words.data(),words.size()*4);
+}

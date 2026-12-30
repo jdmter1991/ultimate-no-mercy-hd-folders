@@ -41,6 +41,10 @@
 extern "C" bool wcw_rt_camera_proj(float* out);     // (raytracing.cpp: the projection, latched as the game builds its camera)
 
 #include <filesystem>
+#include <fstream>
+extern std::filesystem::path forge_pack_path(unsigned,bool);
+static unsigned forge_outfit[16]{};
+void forge_set_texture_slot(int s,unsigned id) {forge_outfit[s]=id+1;}
 std::vector<std::filesystem::path> arcade_wrestlers_hd_pictures();     // (arcade_wrestlers.cpp)
 std::filesystem::path arcade_arenas_picture(int& which);      // ([wwe13 2026-11-28] arcade_arenas.cpp: the folder arena in play's pieces file)
 bool arcade_arenas_stock_shell_active();                      // (arcade_arenas.cpp: neutral WWE '13 stadium shell active for stock No Mercy ring arena)
@@ -220,6 +224,53 @@ struct St {
 
 // A 16-bit RGBA5551 colour as 8 bits a channel.
 static inline u32 rgba5551(u32 v) { const u32 r = ((v >> 11) & 31) * 255 / 31, g = ((v >> 6) & 31) * 255 / 31, b = ((v >> 1) & 31) * 255 / 31; return r | g << 8 | b << 16 | ((v & 1) ? 255u : 0u) << 24; }
+// Preserve the legacy portrait for game logic. Resolve the matching full-colour
+// image only when the renderer actually requests this exact CI4 picture.
+template<typename Size> static bool forge_photo(Size& w,Size& h,std::vector<uint8_t>& rgba) {
+#ifdef _WIN32
+    if(w!=64 || h!=64 || rgba.size()!=16384)return false;
+    namespace fs=std::filesystem;
+    static const auto photos=[](){
+        std::unordered_map<uint64_t,fs::path> result;
+        const auto* base=_wgetenv(L"WCW_WRESTLERS_DIR");
+        if(!base || !*base)return result;
+        std::error_code ec;
+        for(fs::directory_iterator it(fs::path(base)/"Forge",ec),end;!ec && it!=end;it.increment(ec)){
+            const auto dir=it->path();
+            std::ifstream bin(dir/"photo.bin",std::ios::binary);
+            uint8_t bytes[2080];
+            if(!bin.read(reinterpret_cast<char*>(bytes),sizeof bytes))continue;
+            uint32_t pixels[4096];
+            for(int i=0;i<4096;++i){
+                const int idx=((bytes[32+i/2]>>((i&1)?0:4))&15)*2;
+                pixels[i]=rgba5551((bytes[idx]<<8)|bytes[idx+1]);
+            }
+            result.emplace(XXH3_64bits(pixels,sizeof pixels),dir/"photo.png");
+        }
+        return result;
+    }();
+    if(photos.empty())return false;
+    const auto hit=photos.find(XXH3_64bits(rgba.data(),rgba.size()));
+    if(hit==photos.end())return false;
+    std::ifstream in(hit->second,std::ios::binary|std::ios::ate);
+    const auto size=in.tellg();
+    if(size<33 || size>16777216)return false;
+    std::vector<uint8_t> png(static_cast<size_t>(size)),decoded;
+    in.seekg(0);
+    if(!in.read(reinterpret_cast<char*>(png.data()),size))return false;
+    unsigned pw=0,ph=0;
+    lodepng::State state;
+    if(lodepng_inspect(&pw,&ph,&state,png.data(),png.size()) || !pw || !ph || pw>2048 || ph>2048)return false;
+    if(lodepng::decode(decoded,pw,ph,png))return false;
+    rgba.swap(decoded);w=int(pw);h=int(ph);
+    fprintf(stderr,"[forge] full colour portrait %dx%d %s\n",w,h,hit->second.parent_path().filename().string().c_str());
+    return true;
+#else
+    return false;
+#endif
+}
+
+
 
 // ---- a native Titantron video (2026-11-10) -------------------------------------------------------------------------------
 // While the exe plays a wrestler's video file (arcade_media.cpp), the mod still draws the game's own video frame into the
@@ -313,6 +364,31 @@ static int active_wrestler_for_state(const Mem& m, const St& s, int& out_costume
     return active_wrestler_for_slot(m, wslot, out_costume);
 }
 
+// Use the renderer's existing texture lifetime and eviction, keyed by outfit rather than actor.
+static int forge_picture(unsigned id,unsigned which) {
+    const uint64_t key=0xf09e000000000000ull+id*6+which;
+    auto hit=tex_ids_.find(key);
+    if(hit!=tex_ids_.end()){last_use_[hit->second]=frame_no_;return hit->second;}
+    std::ifstream file(forge_pack_path(id,true),std::ios::binary);
+    uint32_t header[2]{};
+    if(!file.read((char*)header,8) || header[0]!=0x31544d4e || header[1]!=6)return -2;
+    for(unsigned j=0;j<=which;++j){
+        uint32_t r[3]{};
+        if(!file.read((char*)r,12) || !r[0] || !r[1] || r[0]>4096 || r[1]>4096 || r[2]!=4*r[0]*r[1])return -2;
+        if(j!=which){file.seekg(r[2],std::ios::cur);continue;}
+        NewTex t;
+        t.w=r[0];t.h=r[1];t.rgba.resize(r[2]);
+        if(!file.read((char*)t.rgba.data(),r[2]))return -2;
+        int num=t.id=alloc_tex_id();
+        if(last_use_.size()<=size_t(num))last_use_.resize(num+256,0);
+        last_use_[num]=frame_no_;
+        tex_ids_[key]=num;
+        fresh_tex_.push_back(std::move(t));
+        fprintf(stderr,"[forge] outfit %u picture %u %ux%u\n",id,which,r[0],r[1]);
+        return num;
+    }
+    return -2;
+}
 static int texture_of(const Mem& m, const St& s) {
     const Tile& t = s.tiles[s.tile];
     const u32 img = s.tex_img;
@@ -320,7 +396,10 @@ static int texture_of(const Mem& m, const St& s) {
     if (img == nm::host::view_addr::tron_picture) return -1;                       // (the Titantron's picture: the target of its own)
     if (img == nm::host::view_addr::tron_masked_picture) return -3;                       // (the same picture cut to a sign's own shape: tron.c mask_compose: its target too)
     for (int man = 0; man < HD_MEN; man++) {
-        if (hd_pack_[man] && img >= hd_pack_[man] && img < hd_pack_[man] + 6u * HD_TEX_W * HD_TEX_H * 2u) return man * 6 + int((img - hd_pack_[man]) / (HD_TEX_W * HD_TEX_H * 2u));
+        if (hd_pack_[man] && img >= hd_pack_[man] && img < hd_pack_[man] + 6u * HD_TEX_W * HD_TEX_H * 2u) {
+            int part=int((img-hd_pack_[man])/(HD_TEX_W*HD_TEX_H*2u));
+            return forge_outfit[man] ? forge_picture(forge_outfit[man]-1,part) : man*6+part;
+        }
     }
     const int w = t.w, h = t.h;
     if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return -2;
@@ -473,7 +552,8 @@ static int texture_of(const Mem& m, const St& s) {
         }
     }
     // A global texture pack can replace it if no scoped wrestler/arena hires matched: arcade_texpacks.cpp.
-    bool enhanced_replaced = false;
+    bool enhanced_replaced = !replaced && paletted && forge_photo(n.w,n.h,n.rgba);
+    if(enhanced_replaced)replaced=true;
     if (!replaced) {
         const uint64_t size_seed = uint64_t(w) << 32 | uint32_t(h);
         const uint64_t tex_hash = XXH3_64bits_withSeed(n.rgba.data(), n.rgba.size(), size_seed);
@@ -2279,6 +2359,7 @@ static int upload_ci4_rgba(const uint8_t* pal32, const uint8_t* ci4, int w, int 
         std::memcpy(&rgba[size_t(p) * 4u], pal[i0], 4u);
         std::memcpy(&rgba[size_t(p + 1) * 4u], pal[i1], 4u);
     }
+    forge_photo(w,h,rgba);
     NewTex nt;
     nt.id = alloc_tex_id();
     nt.w = w;
@@ -5312,6 +5393,7 @@ void w13_wrestler(const Mem& m, Frame& f, St& s, u32 payload) {
     if (s.target > 1) return;
     if (s.target == 1) tron_live_cur_ = frame_no_;
     const u32 slot      = (payload >> 24) & 0x1Fu;
+    const bool rigid_gear = (payload & 0x80000000u) != 0 && std::getenv("WCW_FORGE_LIBRARY");
     const u32 emit_bone = (payload >> 16) & 0x1Fu;
     const int w13_id    = int((payload >> 4) & 0xFFFu);
     const int costume   = int(payload & 0xFu);
@@ -5391,9 +5473,26 @@ void w13_wrestler(const Mem& m, Frame& f, St& s, u32 payload) {
         if (inverse4(nm_bones[eb], inv_b)) mul4(inv_b, s.mtx, xf.direct);
         else std::memcpy(xf.direct, s.mtx, 64);
     }
-    const u32 xf_idx = u32(f.xf.size());
-    f.xf.push_back(xf);
-
+    // Rigid export layers already occupy the parent HD bone space. Reuse its
+    // exact visual transform, including the previous pose and interpolated camera.
+    // Cancel the neutral carrier transform in local space, never in clip space.
+    u32 xf_idx=s.xf;
+    if(rigid_gear){
+        float inv[16]{};
+        if(inverse4(nm_bones[eb],inv)){
+            for(size_t i=0;i<nv;++i){
+                float* p=cur_pos.data()+i*3;
+                const float x=p[0],y=p[1],z=p[2];
+                for(int j=0;j<3;++j)p[j]=x*inv[j]+y*inv[4+j]+z*inv[8+j]+inv[12+j];
+            }
+        }
+        static unsigned samples=0;
+        if(std::getenv("WCW_FORGE_QA") && samples++<1800 && s.xf<f.xf.size())
+            fprintf(stderr,"[gear] frame %llu target %u layer %d bone transform %u kind %d vertices %zu\n",(unsigned long long)frame_no_,s.target,w13_id,s.xf,int(f.xf[s.xf].kind),nv);
+    }else{
+        xf_idx=u32(f.xf.size());
+        f.xf.push_back(xf);
+    }
     // Smooth Motion previous-frame vertex positions (only when using live world camera and pelvis didn't jump).
     const float pel[3] = { nm_bones[1][12], nm_bones[1][13], nm_bones[1][14] };
     bool have_prev = use_cam && prev.mdl == mdl && prev.frame + 1u == frame_no_ && prev.pos.size() == cur_pos.size();

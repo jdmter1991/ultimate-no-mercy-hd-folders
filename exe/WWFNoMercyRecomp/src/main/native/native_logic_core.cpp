@@ -1,3 +1,4 @@
+namespace native { int forge_qa_direction(unsigned); }
 // native_logic_core.cpp -- native arcade core, controller hook, routing, attract/title/continue
 // loop, and frame orchestration migrated from mod/src/logic.c.
 //
@@ -1582,13 +1583,23 @@ uint16_t sel_hover() {
 int auto_pick_c(uint16_t want, int want_c, int pl) {
     if (rS32(C_INJECT_FRAMES) > 0 || g_qa_pad_frames[0] > 0 || g_qa_pad_frames[1] > 0) return 0;
     if (g_pick_wait > 0) { g_pick_wait--; return 0; }
-    // 2-level Pack Select ("SELECT GAME"): enter the highlighted pack first and stay at 0 (not yet picked).
+    if(want && std::getenv("WCW_FORGE_QA")){
+        int step=native::forge_qa_direction(want);
+        if(step){
+            const u16 press[]={0,BTN_B,BTN_R,BTN_DD,BTN_DU,BTN_DR,BTN_DL};
+            pick_press(pl,press[step]);
+            g_pick_wait=step==1?45:12;
+            return 0;
+        }
+    }
+    // Enter the currently highlighted game.
     if (native::roster_sel_in_pack_grid()) {
         pick_press(pl, BTN_A);
         g_pick_wait = 35;
         return 0;
     }
     const u16 h = sel_hover();
+    if(std::getenv("WCW_FORGE_QA"))fprintf(stderr,"[forge] cursor %u target %u\n",h,want);
     if (want == 0u && h != 0u) {
         pick_press(pl, BTN_A);
         g_pick_steps = 0;

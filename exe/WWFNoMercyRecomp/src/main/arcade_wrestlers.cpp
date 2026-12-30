@@ -6798,8 +6798,55 @@ void arcade_seat_note_native(int32_t kind, int32_t seat, int32_t folder, int32_t
 }
 
 // How many full-detail models have been handed to the mod.
+// Forge v1 keeps the full roster visible but never registers every geometry pack at startup.
+static std::deque<HdModel> forge_catalog;
+static uint32_t forge_largest;
+static unsigned forge_walk[1024]{};
+unsigned forge_select_hd(unsigned id,bool walking){
+    return walking && id<1024 && forge_walk[id] ? forge_walk[id] : id;
+}
+std::filesystem::path forge_pack_path(unsigned i, bool picture) {
+    if (i>=forge_catalog.size()) return {};
+    return picture ? forge_catalog[i].pictures : forge_catalog[i].pack;
+}
+uint32_t forge_pack_capacity() { return forge_largest; }
 int32_t arcade_wrestlers_hd_count_native() {
-    return int32_t(hd_handed());
+    const auto* path = _wgetenv(L"WCW_FORGE_LIBRARY");
+    if (!path || !*path) return int32_t(hd_handed());
+    if (!forge_catalog.empty()) return int32_t(forge_catalog.size());
+    const std::filesystem::path root(path);
+    std::ifstream spec(root/"catalog.txt");
+    int n = 0;
+    if (!(spec >> n) || n<1 || n>1024 || hd_handed()!=0) throw std::runtime_error("Expected one catalog with 1 to 1024 outfits");
+    for(int pass=0;pass<2;++pass)for (int i=0;i<n;++i) {
+        HdModel model{};
+        auto dir=root/std::to_string(i);
+        if(pass){
+            dir/="Entrance";
+            if(!std::filesystem::exists(dir/"hd.json"))continue;
+            forge_walk[i]=unsigned(forge_catalog.size());
+        }
+        auto err=read_hd(dir,model);
+        if (!err.empty()) throw std::runtime_error(err);
+        const auto bytes=std::filesystem::file_size(model.pack);
+        const auto& a=model.fields;
+        auto fits=[](uint64_t start,uint64_t size,uint64_t end){return start<=end && size<=end-start;};
+        if(bytes<24576 || bytes>4194304 || bytes%4 || a[1]%16 || a[3]%8 || model.desc_bytes%16 ||
+           !fits(a[0],a[1],bytes) || !fits(a[2],a[3],bytes) || !fits(a[8],model.desc_bytes,bytes) ||
+           !fits(a[5],(uint64_t(a[6])+a[7])*20,bytes) || model.idx_off>bytes ||
+           !std::filesystem::is_regular_file(model.pictures))
+            throw std::runtime_error("Invalid HD buffers in outfit "+std::to_string(i));
+        for(const auto& bone:model.bones){
+            if(!fits(bone[0],uint64_t(bone[1])*8,a[3]) ||
+               !fits(bone[2],uint64_t(bone[3])*16,a[1]) ||
+               !fits(uint64_t(a[4])+bone[4],uint64_t(bone[5])*28,bytes))
+                throw std::runtime_error("Invalid HD bone in outfit "+std::to_string(i));
+        }
+        forge_largest=std::max(forge_largest,uint32_t(bytes));
+        forge_catalog.push_back(std::move(model));
+    }
+    fprintf(stderr,"[forge] %d metadata records, maximum resident geometry per slot %u\n",int(forge_catalog.size()),forge_largest);
+    return int(forge_catalog.size());
 }
 
 // Copies the details of full-detail model i for the native skinning: its
@@ -6807,8 +6854,8 @@ int32_t arcade_wrestlers_hd_count_native() {
 // there is no such model.
 bool arcade_wrestlers_hd_meta_native(int32_t i, uint32_t* out_words_11, uint32_t* out_bones_28x6,
                                      uint8_t* out_joint_bp_15x2, float* out_joint_xyz_15x3) {
-    if (i < 0 || size_t(i) >= hd_handed()) return false;
-    const HdModel& m = hd_models[size_t(i)];
+    if (i < 0 || size_t(i) >= (forge_catalog.empty()?hd_handed():forge_catalog.size())) return false;
+    const HdModel& m = (forge_catalog.empty()?hd_models:forge_catalog)[size_t(i)];
     int w = 0;
     for (uint32_t v : m.fields) out_words_11[w++] = v;
     out_words_11[w++] = m.desc_bytes;
@@ -6831,8 +6878,8 @@ bool arcade_wrestlers_hd_meta_native(int32_t i, uint32_t* out_words_11, uint32_t
 // Returns the helper count (0..8). Each helper writes 4 bytes to out_u8_8x4 (id, base, driver, mode)
 // and 8 floats to out_f32_8x8 (pivot[3], axis[3], fraction, max_deg).
 int32_t arcade_wrestlers_hd_helpers_native(int32_t i, uint8_t* out_u8_8x4, float* out_f32_8x8) {
-    if (i < 0 || size_t(i) >= hd_handed()) return 0;
-    const HdModel& m = hd_models[size_t(i)];
+    if (i < 0 || size_t(i) >= (forge_catalog.empty()?hd_handed():forge_catalog.size())) return 0;
+    const HdModel& m = (forge_catalog.empty()?hd_models:forge_catalog)[size_t(i)];
     for (int k = 0; k < m.helper_n && k < HD_HELPERS_MAX; k++) {
         const HdHelperDef& h = m.helpers[k];
         if (out_u8_8x4) {

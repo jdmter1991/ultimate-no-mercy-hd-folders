@@ -1520,6 +1520,53 @@ extern "C" void lift_canaries();
 // identity and folders, starts logging and crash reporting, runs the
 // first-start builders, registers the game and its mod with the runtime, and
 // hands over to the runtime until the game ends.
+#include <fstream>
+// Folder collections advertise the streamed HD format with _hd/catalog.txt.
+// No launcher, configuration file, absolute path or companion is needed.
+extern int32_t arcade_wrestlers_hd_count_native();
+static bool discover_hd_collection() {
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    try {
+        wchar_t file[32768];
+        const auto len = GetModuleFileNameW(nullptr, file, 32768);
+        if (!len || len >= 32768) return false;
+        const auto home = fs::path(file).parent_path();
+        const auto* custom = _wgetenv(L"WCW_WRESTLERS_DIR");
+        const auto root = custom && *custom ? fs::path(custom) : home / "wrestlers";
+        fprintf(stderr, "[hd] UNM_NATIVE_ROSTER_V2\n");
+        if (!fs::is_directory(root)) return true;
+        fs::path models;
+        for (const auto& entry : fs::directory_iterator(root)) {
+            const auto name = entry.path().filename().wstring();
+            if (name.empty() || name.front()==L'.' || name.front()==L'_' || !entry.is_directory()) continue;
+            const auto candidate = entry.path() / "_hd";
+            if (!fs::is_regular_file(candidate / "catalog.txt")) continue;
+            if (!models.empty()) throw std::runtime_error("Multiple HD catalogs use the same outfit indices");
+            models = candidate;
+        }
+        // Compatibility with the original indexed prototype.
+        if (models.empty()) {
+            std::ifstream in(root / ".forge-library");
+            if (!in) return true;
+            std::string key;
+            if (!std::getline(in,key) || key.size()!=24 || key.find_first_not_of("0123456789ABCDEFabcdef")!=std::string::npos)
+                throw std::runtime_error("Invalid legacy HD index");
+            models = root.parent_path() / ".forge" / key / "HD";
+        }
+        if (_wputenv_s(L"WCW_FORGE_LIBRARY",models.c_str()) ||
+            _wputenv_s(L"WCW_WRESTLERS_DIR",root.c_str()) ||
+            _putenv_s("WCW_MEDIA","1") || _putenv_s("WCW_MEDIA_MAXW","1920")) return false;
+        // Parse metadata up front so an incomplete install fails before the game starts.
+        if (arcade_wrestlers_hd_count_native() <= 0) return false;
+        fprintf(stderr,"[hd] native collection ready\n");
+    } catch (const std::exception& ex) {
+        fprintf(stderr,"[hd] %s\n",ex.what());
+        return false;
+    }
+#endif
+    return true;
+}
 int main(int argc, char** argv) {
     lift_canaries();
     bool show_console = false;
@@ -1696,6 +1743,11 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
     fprintf(stderr, "[wcw] main start\n");
+    if(!discover_hd_collection()){
+        fprintf(stderr,"[forge] invalid native export catalog\n");
+        if(!getenv("WCW_OUTPUT"))MessageBoxW(nullptr,L"Check the HD collection in wrestlers. Install one complete catalog. See the log for details.",L"Ultimate No Mercy",MB_OK);
+        return 2;
+    }
 #ifdef _WIN32
     std::set_terminate(wcw_terminate_handler);
     SetUnhandledExceptionFilter(wcw_unhandled_filter);

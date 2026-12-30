@@ -1849,6 +1849,11 @@ void qa_regular_frame() {
                     }
                 }
             }
+            if(std::getenv("WCW_FORGE_WATCH") && GAME_PTR(items.addr())){
+                static bool picked=false;
+                for(int i=0;i<PLAYER_ROWS;i++)if(!static_cast<u8>(items[i].flags_hi()))rec.cursor()=static_cast<s16>(i);
+                if(!picked){picked=true;g_qr_wait=95;break;}
+            }
             inject_press(BTN_A); g_qr_step = QR_ARENA; g_qr_wait = 60;
         } else if ((native::qa_cli().scenario == "kotr" || native::qa_cli().scenario == "ppv") &&
                    scr != SCR_MULTIPLAY && scr != SCR_PLAYERS && still && rS32(C_SCR_STABLE) > 90) {
@@ -1910,6 +1915,14 @@ void qa_regular_frame() {
                                     (static_cast<u32>(presses) << 16) | (static_cast<u32>(now == want) << 24));
         }
         if ((scr == SCR_RULES || scr == SCR_TITLE_BELT) && still && rS32(C_SCR_STABLE) > 120) {
+            static bool belts_checked=false;
+            if(std::getenv("WCW_FORGE_BELTS") && scr==SCR_RULES && !belts_checked){
+                belts_checked=true;qa_pad(BTN_R);g_qr_wait=150;break;
+            }
+            if(std::getenv("WCW_FORGE_BELTS") && scr==SCR_TITLE_BELT){
+                static int belt_steps=0;
+                if(belt_steps++<7){qa_pad(BTN_DD);g_qr_wait=72;break;}
+            }
             static bool cli_arena_rules_applied = false;
             const std::string& aq = native::qa_cli().arena;
             if (!aq.empty() && !cli_arena_rules_applied) {
@@ -1943,7 +1956,7 @@ void qa_regular_frame() {
             roster_done = 1; logic_menu_open(); logic_menu_action(ACT_SAVE_EXIT); g_qr_wait = 120; break;
         }
         if (is_select(scr) && still && rS32(C_SCR_STABLE) > 60 &&
-            auto_pick(static_cast<u16>(static_cast<s32>(nm::ref<s32>(A(C_QA_W))))) == 1) {
+            auto_pick_c(static_cast<u16>(static_cast<s32>(nm::ref<s32>(A(C_QA_W)))), std::getenv("WCW_FORGE_QA") ? int(nm::ref<s32>(A(C_QA_C))) : -1, -1) == 1) {
             g_qr_step = QR_PICK2; g_qr_wait = 60;
         }
         break;

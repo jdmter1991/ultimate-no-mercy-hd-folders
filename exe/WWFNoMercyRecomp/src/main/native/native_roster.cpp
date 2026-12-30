@@ -6245,15 +6245,16 @@ void build_packs_catalog_native(void) {
     };
     std::vector<Bucket> buckets;
     for (LogicalPage& lp : g_all_logical_pages) {
-        const u8 sec = lp.is_favorites ? 0u : (lp.is_custom_group ? 1u : (lp.is_unlisted ? 2u : 0u));
+        u8 sec = lp.is_favorites ? 0u : (lp.is_custom_group ? 1u : (lp.is_unlisted ? 2u : 0u));
         const std::string pname = lp.is_favorites ? std::string("FAVORITES")
             : canonical_pack_display_name(lp.base_name, lp.explicit_group, lp.is_unlisted, lp.is_custom_group);
+        if (std::getenv("WCW_FORGE_LIBRARY") && (pname=="SHUT YOUR MOUTH" || pname=="HCTP 2003")) sec=0;
         Bucket* found = nullptr;
         for (Bucket& bk : buckets) {
             if (bk.section == sec && bk.is_favorites == lp.is_favorites && bk.name == pname) { found = &bk; break; }
         }
         if (!found) {
-            buckets.push_back(Bucket{ sec, lp.is_unlisted, lp.is_favorites, pname, {} });
+            buckets.push_back(Bucket{ sec, sec==2 && lp.is_unlisted, lp.is_favorites, pname, {} });
             found = &buckets.back();
         }
         found->pages.push_back(std::move(lp));
@@ -6279,6 +6280,14 @@ void build_packs_catalog_native(void) {
             g_all_logical_pages.push_back(std::move(lp));
         }
         pk.wrestler_count = wcnt;
+        if(std::getenv("WCW_FORGE_LIBRARY")) {
+            fprintf(stderr,"[forge] category %s section %u count %d\n",pk.name.c_str(),pk.section,wcnt);
+            if(std::getenv("WCW_FORGE_QA")) {
+                for(int k=0;k<pk.page_count;k++)
+                    for(auto wid:g_all_logical_pages[pk.first_logical+k].ids)
+                        fprintf(stderr,"[forge] %s id %d page %d\n",pk.name.c_str(),int(wid),k);
+            }
+        }
         g_packs.push_back(std::move(pk));
     }
 
@@ -7319,7 +7328,26 @@ int32_t roster_sel_pack_at_slot(int32_t pack_page, int32_t slot) {
     return -1;
 }
 
+// Route the stock QA pad driver through the same category picker as the player.
+int forge_qa_direction(unsigned id) {
+    for(int i=0;i<int(g_packs.size());++i) {
+        const auto& p=g_packs[i];
+        if(p.is_favorites || p.section==1)continue;
+        for(int k=0;k<p.page_count;++k)for(auto wid:g_all_logical_pages[p.first_logical+k].ids)if(wid==id){
+            if(roster_sel_in_pack_wrestlers())return i==g_sel_active_pack?0:1;
+            if(!roster_sel_in_pack_grid())return 0;
+            if(g_sel_pack_page!=p.level0_page)return 2;
+            int c=nm::select_cursor(),t=p.level0_slot;
+            if(c/3!=t/3)return c/3<t/3?3:4;
+            if(c!=t)return c<t?5:6;
+            return 0;
+        }
+    }
+    return 0;
+}
 int32_t roster_sel_enter_pack(int32_t pack_idx) {
+    if(std::getenv("WCW_FORGE_LIBRARY") && pack_idx>=0 && pack_idx<int(g_packs.size()))
+        fprintf(stderr,"[forge] opened %s\n",g_packs[pack_idx].name.c_str());
     if (pack_idx < 0 || pack_idx >= static_cast<s32>(g_packs.size())) pack_idx = 0;
     const s32 shown_slot = activate_pack_window_native(pack_idx, 0);
     g_sel_level = 1;

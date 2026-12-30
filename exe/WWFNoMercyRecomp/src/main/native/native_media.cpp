@@ -1120,7 +1120,32 @@ s32 media_entrant_song(s32 id_arg, s32 c) {
 // func_800037EC: plays sound `snd_arg` from the music bank and returns its handle (0 if sound is
 // locked or it cannot play). Logs the request, stops the music, lets natively played entrance media
 // replace the sound with the silent one, and builds an extended bank copy for sounds past the game's 200.
+static bool forge_owns_music=false;
+// Full entrance movies supply a separate WAV. Silence only the game music
+// handles while it owns playback. Do not touch the SFX or commentary buses.
+void forge_entrance_music(bool active){
+    if(active==forge_owns_music)return;
+    forge_owns_music=active;
+    if(active){
+        arcade_media_stop_song_override(0);
+        const s32 h=nm::sound_handle();
+        if(h && native::gta_sound_channel_count(h)>0)native::brc_stop_sound_over(h,1);
+        nm::sound_handle()=0;
+        for(u32 i=0;i<4;i++){
+            const auto addr=nm::addr::bgm_track_handles+4*i;
+            const s32 track=nm::ref<s32>(addr);
+            if(track && native::gta_sound_channel_count(track)>0)native::brc_stop_sound_over(track,1);
+            nm::ref<u32>(addr)=0;
+        }
+        nm::ref<u16>(nm::addr::bgm_current_group)=0xffff;
+        nm::ref<u32>(nm::addr::bgm_player_busy)=0;
+        nm::ref<s16>(nm::addr::bgm_fade_counter)=-1;
+        fprintf(stderr,"[forge] theme exclusive, stopped game music handle %d\n",h);
+    }else fprintf(stderr,"[forge] game music released\n");
+    nm::ref<u16>(nm::addr::bgm_current_song)=0xffff;
+}
 s32 media_play_sound(s32 snd_arg) {
+    if(forge_owns_music && is_entrance_active_native())return 0;
     const bool ready = g_shared.load(std::memory_order_acquire);
     if (ready) nm::ref<u32>(g_share.dbg_last_snd_addr) = static_cast<u32>(static_cast<s32>(static_cast<s16>(snd_arg)));
     {
@@ -1352,6 +1377,7 @@ s32 media_video_select(s32 v) {
 // Multi-track songs (table entry with bit 0x4000) load up to four sequence tracks and cross-fade
 // between them; other songs stop what is playing and start either a sequence file or a bank sound.
 void media_play_song(s32 arg0, s32 arg1, s32 arg2) {
+    if(forge_owns_music && is_entrance_active_native())return;
     const bool ready = g_shared.load(std::memory_order_acquire);
     const u32 songs_limit = ready ? (g_share.songs_n + FOLDER_THEMES) : STOCK_SONGS_END;
     const u32 songs_tab = ready ? g_share.media_songs_addr : nm::addr::media_song_table_stock;

@@ -741,6 +741,8 @@ Files look_in(const std::filesystem::path& folder, const Candidates& found, std:
 // nothing has played.
 void say_stats(const char* when) {
     const PlayerStats st = player().stats();
+    if(std::getenv("WCW_FORGE_QA"))fprintf(stderr,"[forge] %llu stereo frames mixed, %llu pictures shown\n",
+        (unsigned long long)st.sound_frames_mixed,(unsigned long long)st.pictures_shown);
     if (!st.pictures_decoded && !st.sound_frames_mixed) return;
     fprintf(stderr, "[media] %s: pictures decoded %llu, shown %llu, passed over %llu; video loops %llu; sound loops %llu, pulled back to the picture %llu times, ran dry %llu times; %s\n", when,
             (unsigned long long)st.pictures_decoded, (unsigned long long)st.pictures_shown, (unsigned long long)st.pictures_late, (unsigned long long)st.video_loops,
@@ -922,6 +924,22 @@ Files files_of(int id, const std::string& variant_name) {
 std::atomic<bool> g_show_theme_playing{ false };
 
 int32_t entrance_media_impl(int32_t id, int32_t variant, int32_t on) {
+    static int walker=-1, walker_type=-1, bits_live=0;
+    if(on==3){
+        if(walker==id && (id<0 || walker_type==variant))return bits_live;
+        walker_type=variant;
+        bool ended=bits_live!=0;
+        walker=-1;bits_live=0;
+        if(ended)entrance_media_impl(0,0,0);
+        if(id>=0){
+            if(entrance_media_impl(id,0,2))bits_live=entrance_media_impl(id,variant,1);
+            walker=id;
+            fprintf(stderr,"[forge] walkout %d media bits %d\n",id,bits_live);
+        }
+        return bits_live ? bits_live : (ended?-1:0);
+    }
+    if(bits_live && !on)return 0;
+    if(bits_live && on==1 && walker==(id&0xffff))return bits_live;
     if (!media_on()) return 0;
     if (on == 2) {
         const Files his = files_of(id & 0xFFFF, std::string());
@@ -943,6 +961,10 @@ int32_t entrance_media_impl(int32_t id, int32_t variant, int32_t on) {
     g_show_theme_playing.store(false, std::memory_order_release);
 
     Files use = files_of(id & 0xFFFF, std::string());
+    if((variant & 48) && !use.video.empty() && std::getenv("WCW_FORGE_LIBRARY")){
+        auto alternate=use.video.parent_path()/("titantron_c"+std::to_string((variant>>4)&3)+".m2v");
+        if(std::filesystem::is_regular_file(alternate))use.video=alternate;
+    }
     // 2026-11-12: variant bit 0 = his song only, no video (the mod: a Rumble run-in's song, the winner's song after the bell,
     // which the game plays in the ring, not on the entrance screen). His theme file, or nothing: a video's own sound
     // isn't taken without its picture.
