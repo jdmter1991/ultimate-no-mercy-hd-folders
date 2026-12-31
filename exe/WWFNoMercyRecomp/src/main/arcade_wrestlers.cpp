@@ -237,6 +237,7 @@ struct Wrestler {
                                        //  place of -- his string ID and game number; the built-in's own data is not used
     std::string name, short_name, nick;
     int height = -1, weight = -1, music = -1, video = -1;     // -1: keep what the wrestler he's based on has.
+    bool explicit_no_music = false;    // Only numeric music: 0 means the editor's None.
     bool neutral_music = false;        // true when non-stock folder wrestler uses neutral stock RAW IS WAR fallback (slot 19, fx=0)
     int size = -1;                  // "size": his model's size, 0-255, or -1: his height's (2026-11-13, revbody).
     std::vector<uint8_t> keys;      // Empty, or 4 x KEY_BYTES.
@@ -2150,7 +2151,9 @@ void ensure_wrestler_meta(Wrestler& w) {
         }
         load_animated_photo_frames(folder, "photo", photo_frame_names, photo_ticks, loaded_photo, loaded_photo_frames);
         if (new_video < 0 && !folder_has_video(folder)) new_video = 0;
-        if (!is_stock && (new_music <= 0 || new_music >= 80)) {
+        if (!is_stock && new_music == 0 && w.explicit_no_music) {
+            fprintf(stderr, "[wrestlers] UNM_HD_MUSIC_NONE_V1: %s uses Music None (slot 0)\n", name.c_str());
+        } else if (!is_stock && (new_music <= 0 || new_music >= 80)) {
             new_music = 19; // Neutral stock No Mercy fallback (RAW IS WAR instrumental, fx = 0); Tier 1 folder theme.* / theme.bin still takes precedence.
             set_neutral_music = true;
         }
@@ -2505,6 +2508,7 @@ std::string read_one(const std::filesystem::path& path, Wrestler& w) {
     if (!value("weight", w.weight, 65535)) return "\"weight\" must be 0-65535";
     if (j.contains("music") && (j["music"].is_null() || (j["music"].is_string() && j["music"].get<std::string>().empty()))) w.music = 0;
     else if (!value("music", w.music, 255)) return "\"music\" must be 0-255";
+    w.explicit_no_music = w.music == 0 && j.contains("music") && j["music"].is_number_integer();
     if (j.contains("video") && (j["video"].is_null() || (j["video"].is_string() && j["video"].get<std::string>().empty()))) w.video = 0;
     else if (!value("video", w.video, 255)) return "\"video\" must be 0-255";
     if (!value("size", w.size, 255)) return "\"size\" must be 0-255";     // (2026-11-13, revbody)

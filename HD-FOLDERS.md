@@ -10,6 +10,10 @@ The `hd-folder-support` branch is an independent Windows prototype based on upst
 4. Close the exporter. Launch the game directly. Check the source category, Type arrows, entrances and match. Enable texture packs to use title graphics. Enable full entrances for mapped themes and video.
 5. For updates, re-export to the original destination. When copying a replacement by hand, move the earlier collection out of wrestlers first to avoid stale files. Keep other mods and game saves intact.
 
+## Music None
+
+An added wrestler with numeric `"music": 0` in wrestler.json uses the native None slot. Missing, null, empty and out-of-range values retain the previous fallback. Existing folder audio still has priority. Direct exports from compatible Forge versions omit the silent theme when the executable contains `UNM_HD_MUSIC_NONE_V1`. Re-export older Backlash collections to remove their compatibility audio. Portable overlays retain it for stock installations.
+
 ## Format and loader
 
 * A collection under `wrestlers` carries normal profile folders and an ignored `_hd` subdirectory. Its `catalog.txt` contains the decimal number of outfits, from 1 to 1024. One indexed collection is supported. Indices are collection-local. Reject multiple active catalogs rather than guessing how to resolve duplicate indices.
