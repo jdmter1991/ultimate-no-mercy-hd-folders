@@ -2557,27 +2557,31 @@ void extract_vpw64_unused_parts(PackBuilder& pb,
 
 // Extracts all new native No Mercy CAW parts added by No Mercy Plus V3 (zero UV conversion needed!).
 // Deduplicates every item against stock No Mercy Rev 1 hashes so ONLY genuinely new NM+ V3 parts are emitted.
-void extract_nmplus_v3_caw_parts(PackBuilder& pb,
+void extract_expanded_caw_parts(CawSource source, PackBuilder& pb,
                                  ri::Roms& roms,
                                  const fs::path& data_dir,
                                  std::vector<CawExtPart>& out_parts,
                                  std::unordered_set<std::string>& seen_hashes,
                                  int& skipped_stock_dups) {
-    auto np_rom = roms.rom("nmplus_v3");
-    const ri::RomFiles* npf = roms.files("nmplus_v3");
+    const bool backlash = source == CawSource::Backlash;
+    const char* game = backlash ? "backlash" : "nmplus_v3";
+    auto np_rom = roms.rom(game);
+    const ri::RomFiles* npf = roms.files(game);
     if (!np_rom || !npf) return;
 
     // Build RAM image covering main segment (0x80000400) + NM+ V3 expansion tables (0x80400FF0).
     Bytes img;
     std::error_code ec;
-    if (!data_dir.empty() && fs::is_regular_file(data_dir / "loadmaps" / "nm_pick.json", ec)) {
+    if (!backlash && !data_dir.empty() && fs::is_regular_file(data_dir / "loadmaps" / "nm_pick.json", ec)) {
         try { img = ri::make_image("nm_pick", data_dir / "loadmaps", roms); } catch (...) {}
     }
     if (img.size() != ri::IMAGE_SIZE) {
         img.assign(ri::IMAGE_SIZE, 0);
         const size_t main_len = std::min<size_t>(353040u, np_rom->size() > 0x1000u ? np_rom->size() - 0x1000u : 0u);
         if (main_len) std::memcpy(&img[0x000400u], np_rom->data() + 0x1000u, main_len);
-        if (np_rom->size() > 0x1BD1D0u) {
+        if (backlash) {
+            std::memcpy(&img[0x400000u], np_rom->data()+0x1BC1E0u, 0x25C220u-0x1BC1E0u);
+        } else if (np_rom->size() > 0x1BD1D0u) {
             const size_t exp_len = std::min<size_t>(651280u, np_rom->size() - 0x1BD1D0u);
             std::memcpy(&img[0x400FF0u], np_rom->data() + 0x1BD1D0u, exp_len);
         }
@@ -2615,13 +2619,36 @@ void extract_nmplus_v3_caw_parts(PackBuilder& pb,
                 bones[bone] = { npal, ntex };
             }
             if (bones.empty()) continue;
-            pb.build_layer_part(CawSource::NoMercyPlus, cat,
+            pb.build_layer_part(source, cat,
                                 std::string(noun) + " " + std::to_string(i + 1),
-                                "nmplus_" + std::string(category_info(cat).key) + "_" + std::to_string(i),
+                                (backlash ? "backlash_" : "nmplus_") + std::string(category_info(cat).key) + "_" + std::to_string(i),
                                 bones, out_parts, seen_hashes, skipped_stock_dups);
         }
     };
 
+    if (backlash) {
+        // Preview 3 keeps its expansion at 0x80400000. Only use its verified
+        // clothing pointers and CI8 head textures, never the Plus load map.
+        extract_layer_table(C::RingAttire, 0x8040BE00u, 220, "Attire");
+        extract_layer_table(C::UpperBody, 0x8040E850u, 200, "Top");
+        std::map<std::pair<CawSource, std::string>, int> counts;
+        const Bytes* pal = npf->get(7538);
+        if (pal && pal->size() >= 512) for (int i=0; i<180; ++i) {
+            uint16_t id = ir16(0x8004BF00u + i*2u);
+            const Bytes* tex = id && id<32764 ? npf->get(id) : nullptr;
+            if (!tex || tex->size()!=2056 || (*tex)[0]!=31 || (*tex)[1]!=63 || (*tex)[2]!=1) continue;
+            emit_standalone_face(pb, source, "Backlash " + std::to_string(i+1),
+                "backlash_face_" + std::to_string(i+1), 0, *tex, *pal, out_parts, seen_hashes, counts);
+        }
+        for (int i=1; i<=92; ++i) {
+            uint16_t id = ir16(0x800490ACu + i*2u);
+            const Bytes* tex = id && id<32764 ? npf->get(id) : nullptr;
+            if (!tex || tex->size()!=1032 || (*tex)[0]!=31 || (*tex)[1]!=63 || (*tex)[2]!=0) continue;
+            emit_front_hair_part(pb, source, "Fringe " + std::to_string(i),
+                "backlash_fringe_" + std::to_string(i), *tex, false, out_parts, seen_hashes, skipped_stock_dups);
+        }
+        return;
+    }
     // Widened No Mercy Plus V3 descriptor tables (from ri_ports_parts.inc + stock addresses)
     extract_layer_table(C::RingAttire,     0x8040BE00u, 220, "Attire");
     extract_layer_table(C::UpperBody,      0x8040E850u, 200, "Top");
@@ -2862,10 +2889,15 @@ RomPartsReport extract_nm_rom_caw_parts(const fs::path& caw_root,
         rep.log.push_back("Badd Blood folders: extracted " + std::to_string(by_source[CawSource::BaddBlood].size() - bb_before) + " mix-and-match parts");
     }
 
+    if (roms.rom("backlash")) {
+        auto& parts = by_source[CawSource::Backlash];
+        extract_expanded_caw_parts(CawSource::Backlash, pb, roms, data_dir, parts, seen_hashes, rep.skipped_stock_dups);
+        rep.log.push_back("WWF Backlash Preview 3 ROM: extracted " + std::to_string(parts.size()) + " native CAW parts");
+    }
     // 4b) No Mercy Plus V3 native CAW parts (deduplicated against stock No Mercy Rev 1)
     {
         const size_t nmp_before = by_source[CawSource::NoMercyPlus].size();
-        extract_nmplus_v3_caw_parts(pb, roms, data_dir, by_source[CawSource::NoMercyPlus], seen_hashes, rep.skipped_stock_dups);
+        extract_expanded_caw_parts(CawSource::NoMercyPlus, pb, roms, data_dir, by_source[CawSource::NoMercyPlus], seen_hashes, rep.skipped_stock_dups);
         if (by_source[CawSource::NoMercyPlus].size() > nmp_before) {
             rep.log.push_back("No Mercy Plus V3 ROM: extracted " + std::to_string(by_source[CawSource::NoMercyPlus].size() - nmp_before) + " native CAW parts");
         }

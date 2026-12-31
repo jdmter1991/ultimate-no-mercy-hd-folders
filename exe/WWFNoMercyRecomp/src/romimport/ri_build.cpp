@@ -50,6 +50,7 @@ const char* game_title(const std::string& game) {
     if (game == "nomercy10") return "WWF No Mercy (v1.0)";
     if (game == "nmplus_v3") return "No Mercy Plus V3 (v1.0 + its patch)";
     if (game == "revenge") return "WCW/nWo Revenge";
+    if (game == "backlash") return "WWF Backlash Preview 3 (CAW parts)";
     if (game == "wm2000") return "WWF WrestleMania 2000";
     if (game == "baddblood") return "WWF WarZone - Badd Blood";
     if (game == "revenge_redux") return "WCW/nWo Revenge Redux patch";

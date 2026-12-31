@@ -202,6 +202,7 @@ constexpr SourceRow kSourceRows[kSources] = {
     { "NM+",     "nmplus",     "No Mercy Plus V3" },
     { "BB",      "baddblood",  "WWF WarZone - Badd Blood" },
     { "Custom",  "custom",     "Custom" },
+    { "BL",      "backlash",   "WWF Backlash Preview 3" },
 };
 constexpr const char* kSkeletonKeys[] = { "nm", "wm2k", "aki97" };
 }  // namespace
@@ -223,6 +224,7 @@ CawSource source_from_game_name(std::string_view game) {
     if (has("virtual pro wrestling 64")) return CawSource::VPW64;
     if (has("virtual pro wrestling 2")) return CawSource::VPW2;
     if (has("world tour")) return CawSource::WorldTour;
+    if (has("backlash")) return CawSource::Backlash;
     if (has("no mercy plus")) return CawSource::NoMercyPlus;
     if (has("no mercy")) return CawSource::NoMercy;
     return CawSource::Custom;

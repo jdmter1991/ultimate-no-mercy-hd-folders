@@ -146,7 +146,7 @@ bool fits_packed(const CawLooks& l, int* first_bad_slot = nullptr);
 bool packed_is_key(std::span<const uint8_t> packed);
 
 // ---- sources and skeleton families -------------------------------------------------------------------------------------------
-enum class CawSource : uint8_t { NoMercy = 0, WM2000, Revenge, VPW2, WorldTour, VPW64, NoMercyPlus, BaddBlood, Custom, Count };
+enum class CawSource : uint8_t { NoMercy = 0, WM2000, Revenge, VPW2, WorldTour, VPW64, NoMercyPlus, BaddBlood, Custom, Backlash, Count };
 inline constexpr int kSources = static_cast<int>(CawSource::Count);
 const char* source_tag(CawSource s);       // "WM2000": what a label shows in brackets
 const char* source_key(CawSource s);       // "wm2000": the manifests' word, and the pack's folder
