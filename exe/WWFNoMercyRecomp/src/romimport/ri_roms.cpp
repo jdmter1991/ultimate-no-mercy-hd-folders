@@ -11,6 +11,7 @@ namespace ri {
 static const GameInfo GAMES[] = {
     { "nomercy",       "91cee3d096f4a76644d8b35b9aead6448909abd1", 0x16C31D8, 19459, 0x1BD150 },   // WWF No Mercy (USA) (Rev 1)
     { "nomercy10",     "3566d9b5723291937582453ad0453ce517cfc358", 0, 0, 0 },                      // v1.0: No Mercy Plus V3's base
+    { "backlash_p6",   "c38cee63440f5a114bdab4e3760b79f7e770e145", 0x348A0FA, 32764, 0x34D220 }, // WWF Backlash Preview 6
     { "backlash",      "23d887d4e7ef7b684bb4dab9283f92550b02a711", 0x324583A, 32764, 0x25C220 }, // WWF Backlash Preview 3
     { "nmplus_v3",     "9f67445f44db5eb464f629f6a49719753bf52abe", 0x2BBC4D0, 0x7802, 0x5CD1B0 },  // No Mercy Plus V3 (v1.0 + its xdelta)
     { "revenge",       "e1711a2511394b9357b5f1ac8ca5cc17bd674836", 0xCE2752, 7658, 0xDAC50 },      // WCW/nWo Revenge (USA)
@@ -26,7 +27,7 @@ static const GameInfo GAMES[] = {
     { "vpw2",          "82dd25a044689eab57ab362fe10c0da6388c217a", 0x1310F40, 13091, 0x152DF0 },   // Virtual Pro Wrestling 2 (Japan) v0
 };
 // (QA-23: "baddblood" retired from first-run ALL_GAMES; kept in GAMES[] for pack-logo fallback & ri_cli)
-const char* const ALL_GAMES[] = { "nomercy", "nomercy10", "nmplus_v3", "backlash", "revenge", "wm2000", "revenge_redux", "worldtour", "vpw64", "vpw2", nullptr };
+const char* const ALL_GAMES[] = { "nomercy", "nomercy10", "nmplus_v3", "backlash_p6", "backlash", "revenge", "wm2000", "revenge_redux", "worldtour", "vpw64", "vpw2", nullptr };
 
 // No Mercy Plus V3's patch (over v1.0): found by its name, as roms.py does, or by its own fingerprint
 static const char* NMPLUS_PATCH_NAME = "no mercy plus v3.xdelta";

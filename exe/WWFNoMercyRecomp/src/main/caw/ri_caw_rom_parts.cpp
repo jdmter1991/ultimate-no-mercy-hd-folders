@@ -2564,7 +2564,7 @@ void extract_expanded_caw_parts(CawSource source, PackBuilder& pb,
                                  std::unordered_set<std::string>& seen_hashes,
                                  int& skipped_stock_dups) {
     const bool backlash = source == CawSource::Backlash;
-    const char* game = backlash ? "backlash" : "nmplus_v3";
+    const char* game = backlash ? (roms.rom("backlash_p6") ? "backlash_p6" : "backlash") : "nmplus_v3";
     auto np_rom = roms.rom(game);
     const ri::RomFiles* npf = roms.files(game);
     if (!np_rom || !npf) return;
@@ -2889,10 +2889,10 @@ RomPartsReport extract_nm_rom_caw_parts(const fs::path& caw_root,
         rep.log.push_back("Badd Blood folders: extracted " + std::to_string(by_source[CawSource::BaddBlood].size() - bb_before) + " mix-and-match parts");
     }
 
-    if (roms.rom("backlash")) {
+    if (roms.rom("backlash_p6") || roms.rom("backlash")) {
         auto& parts = by_source[CawSource::Backlash];
         extract_expanded_caw_parts(CawSource::Backlash, pb, roms, data_dir, parts, seen_hashes, rep.skipped_stock_dups);
-        rep.log.push_back("WWF Backlash Preview 3 ROM: extracted " + std::to_string(parts.size()) + " native CAW parts");
+        rep.log.push_back(std::string(roms.rom("backlash_p6") ? "WWF Backlash Preview 6" : "WWF Backlash Preview 3") + " ROM: extracted " + std::to_string(parts.size()) + " native CAW parts");
     }
     // 4b) No Mercy Plus V3 native CAW parts (deduplicated against stock No Mercy Rev 1)
     {
