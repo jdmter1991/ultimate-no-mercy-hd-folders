@@ -90,7 +90,8 @@ enum ArenaGameCat : int {
     CAT_WWE13 = 6,
     CAT_WWE12 = 7,
     CAT_CUSTOM = 8,
-    CAT_COUNT = 9,
+    CAT_BACKLASH = 9,
+    CAT_COUNT = 10,
 };
 static const char* const CAT_LABELS[CAT_COUNT] = {
     "WWF NO MERCY",
@@ -102,6 +103,7 @@ static const char* const CAT_LABELS[CAT_COUNT] = {
     "WWE '13",
     "WWE '12",
     "MODS",
+    "WWF BACKLASH",
 };
 
 // Crisp 5x7 uppercase bitmap font + 128x32 CI4 TEX\0 renderer matching No Mercy's arena row labels (file 0x462B).
@@ -992,6 +994,10 @@ void scan_locked() {
             int cat = CAT_CUSTOM;
             if (fn.rfind("wt_", 0) == 0) cat = CAT_WORLDTOUR;
             else if (fn.rfind("vpw64_", 0) == 0) cat = CAT_VPW64;
+            else if (fn.rfind("p6_", 0) == 0) {
+                if (!std::filesystem::exists(p.parent_path() / "_backlash_p6.active")) continue;
+                cat = CAT_BACKLASH;
+            }
             else if (fn.rfind("vpw2_", 0) == 0) cat = CAT_VPW2;
             folders.push_back({ std::move(p), cat });
         }
@@ -1125,6 +1131,7 @@ std::string choice_source_key(int a) {
         case CAT_VPW2: return "vpw2";
         case CAT_WWE13: return "wwe13";
         case CAT_WWE12: return "wwe12";
+        case CAT_BACKLASH: return "backlash_p6";
         default: return "mods";
     }
 }
@@ -1168,7 +1175,7 @@ void build_default_arena_groups() {
     g_arena_groups.clear();
     prepend_favorites_arena_group();
     static const char* const kDefIds[CAT_COUNT] = {
-        "nomercy", "wm2000", "revenge", "worldtour", "vpw64", "vpw2", "wwe13", "wwe12", "mods"
+        "nomercy", "wm2000", "revenge", "worldtour", "vpw64", "vpw2", "wwe13", "wwe12", "mods", "backlash_p6"
     };
     for (int c = 0; c < CAT_COUNT; c++) {
         ArenaGroup g;
@@ -2340,6 +2347,8 @@ bool arcade_arenas_in_play_stage_set(std::vector<uint16_t>& meshes, std::vector<
     if (i < 0 || size_t(i) >= arenas.size()) return false;
     const Arena& a = arenas[size_t(i)];
     if (a.stage_meshes.empty() || a.stage_meshes.size() != a.stage_pals.size()) return false;
+    if (a.game_cat==CAT_BACKLASH)
+        std::fprintf(stderr,"[arenas] Preview 6 stage %s: %zu mesh and texture pairs\n",a.id.c_str(),a.stage_meshes.size());
     meshes = a.stage_meshes;
     pals = a.stage_pals;
     return true;

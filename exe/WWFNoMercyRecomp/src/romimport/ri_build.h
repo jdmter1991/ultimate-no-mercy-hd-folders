@@ -27,7 +27,7 @@ namespace ri {
 // (content\movelib_worldtour.bin) are made from it, and the record's "packs_sources" says it was there -- but nothing of the mod's
 // extras comes from it, so it is never one of the mod's extras bits (SRC_MOD_EXTRAS: modextra.bin's arcade_extras_in, the
 // first-start builder's extras_bits). An install without it records and makes exactly what it did before.
-enum : uint32_t { SRC_REVENGE = 1, SRC_WM2000 = 2, SRC_NMPLUS = 4, SRC_REDUX = 8, SRC_WORLDTOUR = 16, SRC_VPW64 = 32, SRC_VPW2 = 64 };
+enum : uint32_t { SRC_REVENGE = 1, SRC_WM2000 = 2, SRC_NMPLUS = 4, SRC_REDUX = 8, SRC_WORLDTOUR = 16, SRC_VPW64 = 32, SRC_VPW2 = 64, SRC_BACKLASH_P6 = 128 };
 // The sources the mod's extras are made from (World Tour and the later ones are the importer's own: see above).
 enum : uint32_t { SRC_MOD_EXTRAS = SRC_REVENGE | SRC_WM2000 | SRC_NMPLUS | SRC_REDUX };
 uint32_t sources_present(Roms& R);           // the bits of the source ROMs the player has (No Mercy itself not counted)

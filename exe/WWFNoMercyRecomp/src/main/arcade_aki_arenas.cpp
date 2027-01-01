@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 using Bytes = std::vector<uint8_t>;
 
-constexpr int AKI_ARENAS_VERSION = 9;
+constexpr int AKI_ARENAS_VERSION = 12;
 const char* const RECORD_KEY = "aki_arenas";
 
 // Writes one line to the error log with the "[aki_arenas]" prefix and flushes
@@ -1149,6 +1149,57 @@ json build_roms_sig(const fs::path& roms_dir) {
 // NM_AKI_ARENAS=0, during a lockstep run, when there is no roms folder, when
 // none of the three ROMs is present, or when every expected arena of the
 // current version is already on disk.
+// Preview 6: twenty rows, of which the final four are unnamed placeholders.
+// Keep each venue's native mesh and texture pairs scoped to that arena.
+static void build_backlash_arenas(ri::Roms& roms,const fs::path& out) {
+    auto rom=roms.rom("backlash_p6");
+    std::error_code ec;
+    fs::remove(out/"_backlash_p6.active",ec);
+    if (!rom) return;
+    auto& files=*roms.files("backlash_p6");
+    auto half=[&](size_t p){return (unsigned(rom->at(p))<<8)|rom->at(p+1);};
+    static const char* names[]={"RAW IS WAR","SMACKDOWN 1","SUNDAY NIGHT HEAT","SMACKDOWN 2",
+        "ROYAL RUMBLE","NO WAY OUT","WRESTLEMANIA","BACKLASH","JUDGMENT DAY","KING OF THE RING",
+        "INVASION","SUMMERSLAM","UNFORGIVEN","NO MERCY","SURVIVOR SERIES","VENGEANCE"};
+    for (unsigned j=0;j<16;++j) {
+        char id[24]; std::snprintf(id,sizeof(id),"p6_%02u",j+1);
+        auto dir=out/id;
+        fs::create_directories(dir/"rom_files");
+        json row={{"id",id},{"name",names[j]},{"game_arena",true},{"based_on",0}};
+        auto store=[&](unsigned dest,unsigned source){
+            char file[16]; std::snprintf(file,sizeof(file),"%04X.bin",dest);
+            const auto& buf=files(source);
+            std::ofstream f(dir/"rom_files"/file,std::ios::binary);
+            if(!f.write(reinterpret_cast<const char*>(buf.data()),buf.size())) throw std::runtime_error("Preview 6 arena write failed");
+        };
+        const auto& label=files(0x52eb+j);
+        if(label.size()!=2096 || std::memcmp(label.data(),"TEX",3))
+            throw std::runtime_error("Invalid Preview 6 arena label");
+        std::ofstream label_file(dir/"label.bin",std::ios::binary);
+        if(!label_file.write(reinterpret_cast<const char*>(label.data()),label.size()))
+            throw std::runtime_error("Preview 6 arena label write failed");
+        size_t start=0x1c07a0+96*j;
+        for(unsigned k=0;k<half(start+94);++k) {
+            unsigned mesh=half(start+2*k),pal=half(start+48+2*k);
+            // Invasion has a mesh ID in one palette field. Never read geometry as colours.
+            if(files(pal).size()!=32) pal=0x827;
+            unsigned dest=0x7d80+3*k;
+            store(dest,mesh); store(dest+1,pal); store(dest+2,pal+1);
+            row["stage_meshes"].push_back(dest);
+            row["stage_pals"].push_back(dest+1);
+        }
+        // The stock RAW row references 090B and 0909 on each apron.
+        for(unsigned k=0;k<2;++k) {
+            unsigned pal=half(0x1c04f0+32*j+2*k);
+            store(0x90b-2*k,pal); store(0x90c-2*k,pal+1);
+        }
+        std::ofstream f(dir/"arena.json");
+        if(!(f<<row.dump(2))) throw std::runtime_error("Preview 6 arena metadata write failed");
+    }
+    std::ofstream(out/"_backlash_p6.active")<<"Preview 6";
+    log_aki("Imported 16 WWF Backlash Preview 6 arenas");
+}
+
 void arcade_aki_arenas_build() {
     const char* off = std::getenv("NM_AKI_ARENAS");
     if ((off && std::strcmp(off, "0") == 0) || ultramodern::lockstep::on()) return;
@@ -1197,10 +1248,19 @@ void arcade_aki_arenas_build() {
         const bool ok_vpw2 = !prev_vpw2 || all_vpw2_present();
         const bool ok_wt   = !prev_wt   || all_wt_present();
         const bool ok_v64  = !prev_v64  || all_v64_present();
-        if (ok_vpw2 && ok_wt && ok_v64) return;
+        bool ok_p6=true;
+        if(rec.value("backlash_p6",false)) {
+            ok_p6=fs::exists(out_root/"_backlash_p6.active");
+            for(int i=1;i<=16;++i){
+                char id[24]; std::snprintf(id,sizeof(id),"p6_%02d",i);
+                ok_p6=ok_p6 && exists_dir(id) && fs::exists(out_root/id/"rom_files"/"7D80.bin");
+            }
+        }
+        if (ok_vpw2 && ok_wt && ok_v64 && ok_p6) return;
     }
 
     ri::Roms roms(roms_dir);
+    build_backlash_arenas(roms,out_root);
     const bool has_vpw2 = roms.rom("vpw2") != nullptr;
     const bool has_wt   = roms.rom("worldtour") != nullptr;
     const bool has_v64  = roms.rom("vpw64") != nullptr;
@@ -1211,7 +1271,7 @@ void arcade_aki_arenas_build() {
             { "worldtour", false },
             { "vpw64", false },
             { "made", rec.value("made", 0) },
-            { "roms_sig", roms_sig }
+            { "backlash_p6", roms.rom("backlash_p6") != nullptr }, { "roms_sig", roms_sig }
         });
         return;
     }
@@ -1226,7 +1286,7 @@ void arcade_aki_arenas_build() {
             { "worldtour", has_wt },
             { "vpw64", has_v64 },
             { "made", rec.value("made", 0) },
-            { "roms_sig", roms_sig }
+            { "backlash_p6", roms.rom("backlash_p6") != nullptr }, { "roms_sig", roms_sig }
         });
         return;
     }
@@ -1283,7 +1343,7 @@ void arcade_aki_arenas_build() {
         { "worldtour", has_wt },
         { "vpw64", has_v64 },
         { "made", total_made },
-        { "roms_sig", roms_sig }
+        { "backlash_p6", roms.rom("backlash_p6") != nullptr }, { "roms_sig", roms_sig }
     });
     log_aki("done: " + std::to_string(total_made) + " classic AKI arena(s) built");
     if (total_made) {

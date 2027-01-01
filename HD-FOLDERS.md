@@ -43,3 +43,13 @@ git merge main
 5. If upstream adds an equivalent loader, compare its format and capability detection before removing the fork changes. Keep the exporter compatible with the upstream format.
 
 Only source changes belong in this fork. Keep ROMs, discs, exported models, music, videos, local paths and saves out of commits and issue attachments.
+
+## Optional WWF Backlash Preview 6 import
+
+Place your own WWF No Mercy (USA) (Rev 1) and WWF Backlash Preview 6 (USA) ROMs under `roms` and start the HD executable. Keep both ROMs installed. No Mercy Rev 1 remains the base game. Preview 6 is an optional content source, like WrestleMania 2000. Preview 3 contributes CAW parts only. Import prefers Preview 6 if both are present.
+
+* First startup builds the **WWF BACKLASH** select pages, with 95 wrestlers, four looks and four portraits per wrestler. The loader keeps imported models separate from stock characters and streams their resources on demand. A custom select layout can use `{"game":"WWF Backlash"}` in its wrestlers array. An explicit hide-unlisted setting takes priority.
+* The 32-byte ability and CPU records come from Preview 6. The importer compares the ten animation entries for each move with Rev 1. Moves with no equivalent use a stock profile chosen by identity or slot similarity. See `source.unmatched_moves` in each wrestler folder. The custom move code of the ROM hack is outside this import.
+* Entrance files follow each first outfit's music and video table entries. There are 95 theme assignments and 73 nonzero TitanTron assignments. A clip has 72 frames. The game uses its existing folder media decoder.
+* The arena list includes 16 named venues with their own stage parts, apron textures and menu labels. They use the No Mercy RAW ring layout, crowd, collisions and camera system. Invasion has a mesh in a palette field, so one part uses a replacement palette. The four unnamed placeholders are omitted. The title menu uses 11 imported championships with ROM artwork and the engine's native waist geometry.
+* No alternate executable code, story mode, emulator save or ROM is included. This import is independent of Forge replacement presets. For a clean test use a separate 0.88.1 folder with only the base game and the two ROMs. After startup run `python verify_backlash.py "path to the game"` to check the generated files.

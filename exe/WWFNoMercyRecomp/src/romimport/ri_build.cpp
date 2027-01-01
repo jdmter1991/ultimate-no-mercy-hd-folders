@@ -40,6 +40,7 @@ uint32_t sources_present(Roms& R) {
     if (R.rom("revenge_redux")) s |= SRC_REDUX;
     if (R.rom("worldtour")) s |= SRC_WORLDTOUR;          // (worldtour: the importer's own bit, never the mod's -- ri_build.h)
     if (R.rom("vpw64")) s |= SRC_VPW64;                  // (vpw64: the importer's own bit, never the mod's -- ri_build.h)
+    if (R.rom("backlash_p6")) s |= SRC_BACKLASH_P6;
     if (R.rom("vpw2")) s |= SRC_VPW2;                    // (vpw2: the importer's own bit, never the mod's -- ri_build.h)
     return s;
 }
@@ -50,7 +51,7 @@ const char* game_title(const std::string& game) {
     if (game == "nomercy10") return "WWF No Mercy (v1.0)";
     if (game == "nmplus_v3") return "No Mercy Plus V3 (v1.0 + its patch)";
     if (game == "revenge") return "WCW/nWo Revenge";
-    if (game == "backlash_p6") return "WWF Backlash Preview 6 (CAW parts)";
+    if (game == "backlash_p6") return "WWF Backlash Preview 6";
     if (game == "backlash") return "WWF Backlash Preview 3 (CAW parts)";
     if (game == "wm2000") return "WWF WrestleMania 2000";
     if (game == "baddblood") return "WWF WarZone - Badd Blood";
@@ -461,6 +462,7 @@ struct FolderMaker {
 };
 // The list of wrestler-folder makers, one per source game, each with a format
 // number; the notes inside say what each format change corrected.
+std::vector<std::pair<std::string,std::string>> backlash_folders(Roms&, const fs::path&, const fs::path&);
 static std::vector<FolderMaker> folder_makers() {
     return {
         // (revdive, 2026-11-29: format 2 -- handlers\revenge\library_ids.json: entry 97 is no later step of Revenge's (revlib.py
@@ -491,6 +493,8 @@ static std::vector<FolderMaker> folder_makers() {
                   for (auto& [fm, files] : by)
                       for (auto& [name, text] : files) write_file(tmp / "_older" / std::to_string(fm) / "Revenge" / sid / name, text);
               return made; }, nullptr, 15 },
+        { "backlash_p6", SRC_BACKLASH_P6, [](Roms& R, const BuildPaths& P, const fs::path& tmp) {
+              return backlash_folders(R, P.data, tmp); }, nullptr, 4 },
         { "wm2000", SRC_WM2000, [](Roms& R, const BuildPaths& P, const fs::path& tmp) {
               // (wm2k_import.py + wm2k_refresh.py: ri_wmimport -- the 56 men, the two built-in ports left out as the Python does)
               WmImportData D{ { P.data }, P.data / "handlers" / "wm2000" / "wrestlers", P.data / "roster_ids.json" };
@@ -602,7 +606,7 @@ BuildResult romimport_build(const BuildPaths& P, json& rec, const std::function<
     const uint32_t had = ri.value("packs_sources", 0u);
     for (const auto& [g, bit] : { std::pair<const char*, uint32_t>{ "revenge", SRC_REVENGE }, { "wm2000", SRC_WM2000 },
                                   { "nmplus_v3", SRC_NMPLUS }, { "revenge_redux", SRC_REDUX }, { "worldtour", SRC_WORLDTOUR },
-                                  { "vpw64", SRC_VPW64 }, { "vpw2", SRC_VPW2 } })   // (a source there last time, gone now)
+                                  { "vpw64", SRC_VPW64 }, { "vpw2", SRC_VPW2 }, { "backlash_p6", SRC_BACKLASH_P6 } })   // (a source there last time, gone now)
         if (ri.contains("packs_sources") && (had & ~res.sources & bit))
             say(Say::Removed, std::string(game_title(g)) + " isn't in roms\\ any more: what needs it is left out (wrestler folders made from it stay)");
     bool missing = false;

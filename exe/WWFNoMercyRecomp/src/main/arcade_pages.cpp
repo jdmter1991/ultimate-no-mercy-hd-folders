@@ -181,6 +181,21 @@ std::vector<uint8_t> build(const std::filesystem::path& file, const std::filesys
         if (u == "HIDE") flags |= 1;
         else if (u != "APPEND") fprintf(stderr, "[pages] \"unlisted\": %s isn't \"append\" or \"hide\" -- append\n", j["unlisted"].dump().c_str());
     }
+    // Respect explicit placement and hidden unlisted folders. A default install
+    // should expose the optional album without editing the user's page file.
+    if (!(flags & 1)) {
+        bool installed=false, explicit_page=false;
+        arcade_wrestlers_each_source([&](const std::string& from,int) {
+            if(from=="WWF Backlash") installed=true;
+        });
+        for (const auto& page:j["pages"]) if(page.contains("wrestlers") && page["wrestlers"].is_array())
+            for(const auto& item:page["wrestlers"])
+                if(item.is_object() && item.contains("game") && item["game"].is_string() &&
+                   upper(trim(item["game"].get<std::string>()))=="WWF BACKLASH") explicit_page=true;
+        if(installed && !explicit_page)
+            j["pages"].push_back({{"name","WWF BACKLASH"},{"group","WWF Backlash"},
+                {"wrestlers",json::array({json{{"game","WWF Backlash"}}})}});
+    }
     std::vector<Page> pages;
     std::vector<std::string> page_groups;
     std::set<int> seen;

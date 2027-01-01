@@ -747,12 +747,15 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
             std::memcpy(ram.data() + off, rom_bytes->data() + roff, len);
         }
     };
-    const bool is_nmplus = (spec.at("engine").get<std::string>() == "nmplus_v3");
+    const bool p6 = spec.at("engine") == "backlash_p6";
+    const bool is_nmplus = p6 || spec.at("engine") == "nmplus_v3";
+    const size_t stride = p6 ? 50 : 38;
     copy_seg(0x80000400u, 0x001000u, 0x56310u);
     if (is_nmplus) {
         copy_seg(0x800DAEB0u, 0x0573D0u, 0x29EB0u);
         copy_seg(0x80107C80u, 0x0AE420u, 0x4EEA0u);
-        copy_seg(0x80400FF0u, 0x1BD1D0u, 0x9F010u);
+        if (p6) copy_seg(0x80400000u, 0x1BC1E0u, 0x34D220u - 0x1BC1E0u);
+        else copy_seg(0x80400FF0u, 0x1BD1D0u, 0x9F010u);
     }
 
     // Auto-detect model builder address: NMPlus V3 = 0x80018ACC, Rev 1 = 0x80018A3C, v1.0 = 0x80018ADC
@@ -766,7 +769,7 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
             }
         }
     }
-    const uint32_t NM_STRUCTS = 0x80401010u;
+    const uint32_t NM_STRUCTS = p6 ? 0x80400FF0u : 0x80401010u;
     const uint32_t BUILD = build_va;
     constexpr uint32_t GLOB_N[3] = { 0x800A9EA0u, 0x800931E4u, 0x80099508u };
     constexpr int STATES[4][4] = { { 0, 0, 0, 0 }, { 1, 1, 3, 0x20 }, { 1, 0, 3, 0 }, { 0, 1, 2, 0x20 } };
@@ -819,11 +822,11 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
                     const uint32_t ca = (NM_STRUCTS + static_cast<uint32_t>(ord) * 0x50u + static_cast<uint32_t>(c) * 0x14u) & 0x7FFFFFu;
                     app_idx = ri::be16(ram, ca + 0x0Eu);
                 }
-                if (static_cast<size_t>(app_idx) * 0x26u + 0x26u > f1->size()) {
+                if (static_cast<size_t>(app_idx) * stride + stride > f1->size()) {
                     throw std::runtime_error("appearance index out of range");
                 }
                 ri::Bytes un(0x3F, 0);
-                const uint8_t* app = f1->data() + static_cast<size_t>(app_idx) * 0x26u;
+                const uint8_t* app = f1->data() + static_cast<size_t>(app_idx) * stride;
                 for (const auto& p : kNmSrc2Un) un[size_t(p[1])] = app[p[0]];
                 c_body[c] = app[0] < 16 ? int(app[0]) : 2;
                 c_skin[c] = int(app[1] & 7u);
@@ -924,10 +927,173 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
             fprintf(stderr, "[mod-rom-extract] NMPlus warn %s (ord=%d): %s\n", sid.c_str(), ord, ex.what());
         }
     }
-    return ok_cnt > 0 ? 0 : 1;
+    return (p6 ? ok_cnt == 95 : ok_cnt > 0) ? 0 : 1;
 }
 
 }  // namespace
+
+namespace ri {
+// Only reached for the verified Preview 6 image. FolderMaker stages all output
+// before the standard first-run ownership and conflict checks.
+std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const fs::path& data, const fs::path& tmp) {
+    const auto& rom = *R.rom("backlash_p6");
+    const auto& files = *R.files("backlash_p6");
+    const Bytes& names = files(2);
+    auto name = [&](unsigned k) {
+        size_t pos = be16(names, 2*k);
+        std::string s;
+        while (pos < names.size() && names[pos] && s.size()<20) {
+            unsigned ch = names[pos++];
+            if (ch>=32 && ch<127) s += char(ch);
+        }
+        return s;
+    };
+    std::ifstream ids(data/"roster_ids.json");
+    const auto roster = nlohmann::json::parse(ids);
+    nlohmann::json spec = {{"rom_path",to_utf8(R.path("backlash_p6"))},{"table_off",0x348A0FA},
+        {"count",32764},{"base",0x34D220},{"engine","backlash_p6"}};
+    std::vector<std::pair<std::string,std::string>> made;
+    const auto& stock=*R.files("nomercy");
+    const auto& vanilla=stock.rom();
+    const auto& app=files(1);
+    // Compare complete ten-entry animation sequences. P6 has expanded move
+    // numbers which must never be passed directly to the Rev 1 runtime.
+    const auto& seq=files(0x1f0);
+    const auto& rev=stock(0x1f0);
+    std::map<Bytes,int> lookup;
+    for (size_t t=0;t+20<=rev.size();t+=20)
+        if (be16(rev,t)) lookup.emplace(Bytes(rev.begin()+t,rev.begin()+t+20),int(t/2));
+    Bytes ram(0x800000);
+    std::memcpy(ram.data()+0x400,rom.data()+0x1000,0x56310);
+    std::memcpy(ram.data()+0x400000,rom.data()+0x1bc1e0,0x34d220-0x1bc1e0);
+    Emu p6(ram);
+    std::memcpy(ram.data()+0x400,vanilla.data()+0x1000,0x56310);
+    Emu nm(ram);
+    constexpr uint32_t M=0x80780000, S=0x80781000, P=0x80780500, A=0x80782000;
+    auto unpack=[&](Emu& e,const Bytes& moves,const Bytes& cpu,uint32_t fn) {
+        e.wbytes(M,moves); e.wbytes(P,cpu); e.wbytes(S,Bytes(0x800)); e.wbytes(A,Bytes(0x80));
+        e.call(fn,{M,S,P,A});
+        return e.rbytes(S,292*6);
+    };
+    struct StockSet {Bytes moves,slots; int id;};
+    std::vector<StockSet> sets;
+    for (int i=1;i<=64;++i) {
+        const auto addr=be32(vanilla,0x47d24+16*i)-0x80000000u+0xc00;
+        const auto& moves=stock(be16(vanilla,addr+10));
+        const auto& cpu=stock(be16(vanilla,addr+12));
+        if (moves.size()==184 && cpu.size()==32)
+            sets.push_back({moves,unpack(nm,moves,cpu,0x80005efc),be16(vanilla,addr)});
+    }
+    if (sets.empty()) throw std::runtime_error("Missing Rev 1 move tables");
+    Bytes music(0x800000,0);
+    constexpr uint32_t bank_word=0x80062BFC;
+    const auto bank=bank_place_at(music,rom,0x37505e0,0x3751c80,0x3755780,0x80200000,0x80300000);
+    put_be32(music.data()+(bank_word&0x7fffff),bank.B);
+    std::map<int,FolderTheme> themes;
+    for (int j=1; j<=95; ++j) {
+        const size_t off = 0x1bd220 + (j-1)*80;
+        const unsigned k = be16(rom,off+16);
+        const std::string sid=strf("backlash_p6_%03d",j);
+        const fs::path dir=tmp/"WWF Backlash"/sid;
+        fs::create_directories(dir);
+        auto slug = [](std::string s) {
+            std::string out;
+            for (unsigned char c : s) if (std::isalnum(c)) out+=char(std::tolower(c));
+            return out;
+        };
+        std::string donor="the_rock";
+        for (auto it=roster.begin();it!=roster.end();++it)
+            if (slug(it.key())==slug(name(k))) { donor=it.key(); break; }
+        nlohmann::json w={{"id",sid},{"name",name(k)},{"short_name",name(k+1).substr(0,10)},
+            {"nick",nullptr},{"height",rom.at(off+6)},{"weight",be16(rom,off+8)},
+            {"based_on",donor},{"source",{{"game","WWF Backlash"},{"ordinal",j},{"code",be16(rom,off)}}}};
+        for(int c=0;c<4;++c) {
+            unsigned idx=be16(rom,off+20*c+14);
+            const auto& photo=files(0x5701+app.at(idx*50+37));
+            if (photo.size()!=2096 || std::memcmp(photo.data(),"TEX",3))
+                throw std::runtime_error("Unexpected Preview 6 portrait");
+            write_file(dir/(c?strf("photo_c%d.bin",c):"photo.bin"),Bytes(photo.begin()+16,photo.end()));
+        }
+        const auto& cpu=files(be16(rom,off+12));
+        const Bytes raw=unpack(p6,files(be16(rom,off+10)),cpu,0x80005f8c);
+        std::vector<int> mapped(292,-1);
+        for(int i=0;i<292;++i) {
+            size_t t=2*be16(raw,6*i);
+            if (!t) mapped[i]=0;
+            else if(t+20<=seq.size()) {
+                auto k=lookup.find(Bytes(seq.begin()+t,seq.begin()+t+20));
+                if(k!=lookup.end()) mapped[i]=k->second;
+            }
+        }
+        int best=-1;
+        const StockSet* fallback=nullptr;
+        for(const auto& row:sets) {
+            int score=0;
+            if(slug(donor)==slug(name(k)) && roster.value(donor,-1)==row.id) score+=300;
+            for(int i=0;i<292;++i) if(mapped[i]>0 && mapped[i]==be16(row.slots,6*i)) ++score;
+            if(score>best){best=score;fallback=&row;}
+        }
+        int missing=0;
+        nlohmann::json slots=nlohmann::json::array();
+        for(int i=0;i<292;++i) {
+            int t=i*6;
+            bool use=mapped[i]>0;
+            if(mapped[i]<0) ++missing;
+            const auto& v=use?raw:fallback->slots;
+            slots.push_back({use?mapped[i]:int(be16(v,t)),v[t+2]&1,v[t+3]&1,v[t+4]&1});
+        }
+        w["source"]["unmatched_moves"]=missing;
+        w["based_on"]=strf("0x%04X",fallback->id);
+        std::string packed;
+        for (auto v:fallback->moves) packed+=strf("%02x",v);
+        for (auto v:cpu) packed+=strf("%02x",v);
+        w["moveset"]=packed;
+        if ((j>=65 && j<=75)||j==77||j==82) w["class"]="woman";
+        if (j==80 || j==81) w["class"]="referee";
+        if (j==83 || j==84 || j==86) w["class"]="announcer";
+        write_file(dir/"moves.json",nlohmann::json{{"slots",slots}}.dump());
+        // Preview 6's relocated entrance and sound tables, not the Rev 1 slot IDs.
+        const int slot=rom.at(off+4), video=rom.at(off+5);
+        const int song=be16(rom,0x1fed00+12*slot);
+        const int sound=be16(rom,0x1ff3f0+2*song);
+        if (sound<209) {
+            if (!themes.count(sound))
+                themes.emplace(sound,bank_sound_folder(rom,music,sound,ojson{{"slot",slot},{"song",song}},bank_word));
+            const auto& theme=themes.at(sound);
+            write_file(dir/"theme.bin",theme.bin);
+            write_file(dir/"theme.meta",theme.meta);
+            w["source"]["theme"]=theme.about;
+        }
+        // Preview 6's LOAD TRON routine uses 72 consecutive files per clip.
+        if (video>0 && video<=63) {
+            Bytes frames;
+            for (int frame=0; frame<72; ++frame) {
+                const auto& tex=files(0x6500+72*(video-1)+frame);
+                if (tex.size()==4624 && !std::memcmp(tex.data(),"TEX",3))
+                    frames.insert(frames.end(),tex.begin(),tex.end());
+                else if (tex.size()==2096 && !std::memcmp(tex.data(),"TEX",3) && tex[8]==4) {
+                    const size_t start=frames.size();
+                    frames.insert(frames.end(),tex.begin(),tex.begin()+48);
+                    frames[start+8]=8; frames[start+10]=1; frames[start+11]=0;
+                    frames.resize(start+528,0);
+                    for (size_t t=48;t<tex.size();++t) {
+                        frames.push_back(tex[t]>>4);
+                        frames.push_back(tex[t]&15);
+                    }
+                } else throw std::runtime_error("Invalid Preview 6 video "+std::to_string(video));
+            }
+            write_file(dir/"video.bin",frames);
+            w["source"]["video"]=video;
+        }
+        write_file(dir/"wrestler.json",w.dump(2));
+        spec["jobs"].push_back({{"ordinal",j},{"out_dir",to_utf8(dir)},{"sid",sid}});
+        made.emplace_back("WWF Backlash",sid);
+    }
+    if (extract_nmplus_models(spec,*R.files("nomercy")))
+        throw std::runtime_error("Incomplete Preview 6 model set");
+    return made;
+}
+} // namespace ri
 
 int arcade_mod_importer_rom_extract_cli(int argc, char** argv) {
     std::string jobs_path;

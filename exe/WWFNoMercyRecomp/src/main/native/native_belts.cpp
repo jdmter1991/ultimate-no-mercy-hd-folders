@@ -29,7 +29,7 @@ using json = nlohmann::json;
 namespace native {
 namespace {
 
-constexpr int kManifestVersion = 1;
+constexpr int kManifestVersion = 3;
 constexpr uint32_t kBeltFileBase     = nm::vfile::kBeltBegin;
 constexpr uint32_t kRowLabelFileBase = nm::vfile::kBeltRowLabelBase;
 constexpr uint32_t kLogoWcwFile      = nm::vfile::kBeltLogoWcw;
@@ -58,6 +58,19 @@ struct BeltSpec {
 };
 
 constexpr BeltSpec kSpecs[] = {
+    // Preview 6 uses a shared palette followed by six tiles. The fourth starts at the buckle.
+    { "p6_01", "WWF World Championship", "WWF WORLD", "backlash", "world", false, "backlash_p6", 0x786Cu, 0x7870u, false, 0u, 0x52D7u, "backlash_p6", 0u },
+    { "p6_02", "WWF Tag Team Championship", "WWF TAG TEAM", "backlash", "tag", true, "backlash_p6", 0x7873u, 0x7877u, false, 0u, 0x52D8u, "backlash_p6", 0u },
+    { "p6_03", "WWF Intercontinental Championship", "WWF INTERCONTINENTAL", "backlash", "ic", false, "backlash_p6", 0x787Au, 0x787Eu, false, 0u, 0x52DAu, "backlash_p6", 0u },
+    { "p6_04", "WWF European Championship", "WWF EUROPEAN", "backlash", "european", false, "backlash_p6", 0x7881u, 0x7885u, false, 0u, 0x52DBu, "backlash_p6", 0u },
+    { "p6_05", "WWF Hardcore Championship", "WWF HARDCORE", "backlash", "hardcore", false, "backlash_p6", 0x7888u, 0x788Cu, false, 0u, 0x52DCu, "backlash_p6", 0u },
+    { "p6_06", "WWF Light Heavyweight Championship", "WWF LIGHT HEAVYWEIGHT", "backlash", "lightheavy", false, "backlash_p6", 0x788Fu, 0x7893u, false, 0u, 0x52DDu, "backlash_p6", 0u },
+    { "p6_07", "WWF Women's Championship", "WWF WOMEN'S", "backlash", "women", false, "backlash_p6", 0x7896u, 0x789Au, false, 0u, 0x52D9u, "backlash_p6", 0u },
+    { "p6_08", "WCW World Championship", "WCW WORLD", "backlash", "world", false, "backlash_p6", 0x789Du, 0x78A1u, false, 0u, 0x5302u, "backlash_p6", 0u },
+    { "p6_09", "WCW United States Championship", "WCW UNITED STATES", "backlash", "ic", false, "backlash_p6", 0x78A4u, 0x78A8u, false, 0u, 0x5304u, "backlash_p6", 0u },
+    { "p6_10", "WCW Tag Team Championship", "WCW TAG TEAM", "backlash", "tag", true, "backlash_p6", 0x78ABu, 0x78AFu, false, 0u, 0x5303u, "backlash_p6", 0u },
+    { "p6_11", "WCW Cruiserweight Championship", "WCW CRUISERWEIGHT", "backlash", "lightheavy", false, "backlash_p6", 0x78B2u, 0x78B6u, false, 0u, 0x5305u, "backlash_p6", 0u },
+
     // WCW Championships: WCW/nWo Revenge preferred, WCW vs. nWo: World Tour per-title fallback.
     { "wcw_world",   "WCW World Heavyweight Title",        "WCW WORLD TITLE",        "wcw", "world",      false, "revenge", 0x41Du, 0x41Eu, true,  0u,     0x0097u, "worldtour", 0x0069u },
     { "wcw_tag",     "WCW World Tag Team Championship",    "WCW TAG TEAM TITLES",    "wcw", "tag",        true,  "revenge", 0x421u, 0x422u, true,  0u,     0x0096u, "worldtour", 0x006Au },
@@ -326,6 +339,7 @@ uint32_t detect_rom_mask(ri::Roms& R) {
     if (R.rom("worldtour")) m |= 2u;
     if (R.rom("vpw2"))      m |= 4u;
     if (R.rom("vpw64"))     m |= 8u;
+    if (R.rom("backlash_p6")) m |= 32u;
     if (R.rom("wm2000"))    m |= 16u;
     return m;
 }
@@ -335,7 +349,7 @@ void extract_all_from_roms(const fs::path& belts_dir, ri::Roms& R, uint32_t rom_
     fs::create_directories(belts_dir, ec);
 
     std::map<std::string, std::unique_ptr<ri::RomFiles>> rf;
-    for (const char* g : { "revenge", "worldtour", "vpw2", "vpw64" }) {
+    for (const char* g : { "revenge", "worldtour", "vpw2", "vpw64", "backlash_p6" }) {
         if (auto bytes = R.rom(g)) {
             if (const ri::GameInfo* gi = ri::game_info(g)) {
                 rf[g] = std::make_unique<ri::RomFiles>(bytes, *gi);
@@ -396,6 +410,18 @@ void extract_all_from_roms(const fs::path& belts_dir, ri::Roms& R, uint32_t rom_
         if (wp && wt && wp->size() == 512u && wt->size() == 2056u) {
             used_source = sp.prim_game;
             ri::Bytes norm_tex = *wt;
+            if(used_source=="backlash_p6") {
+                // Both sides use this half. Sample all three right-hand tiles,
+                // including the side plates and strap, in the native 64x32 UV.
+                for(unsigned tile=0;tile<3;++tile) {
+                    const auto* side=get_file(sp.prim_game,sp.prim_waist_tex+tile);
+                    if(!side || side->size()!=2056) continue;
+                    for(unsigned y=0;y<32;++y) for(unsigned x=0;x<64;++x) {
+                        unsigned u=3*x+1;
+                        if(u/64==tile) norm_tex[8+64*y+x]=(*side)[8+64*y+(u%64)];
+                    }
+                }
+            }
             // Normalize header to match No Mercy's 64x32 CI8 waist belt texture header and left-center UV orientation.
             if (sp.prim_flip_waist_x) {
                 for (int y = 0; y < 32; ++y) {
@@ -430,9 +456,12 @@ void extract_all_from_roms(const fs::path& belts_dir, ri::Roms& R, uint32_t rom_
                 }
             }
             const auto full_icon = mirror_half_belt_to_128x32(half_rgba);
-            if (write_bytes_file(belts_dir / (std::string(sp.id) + "_icon.tex"), encode_ci4_tex0(128, 32, full_icon))) {
-                has_icon = true;
+            if(used_source=="backlash_p6") {
+                const auto* icon=get_file(sp.prim_game,0x52df+(sp.prim_waist_pal-0x786c)/7);
+                if(icon && icon->size()==2096)
+                    has_icon=write_bytes_file(belts_dir/(std::string(sp.id)+"_icon.tex"),*icon);
             }
+            if(!has_icon) has_icon=write_bytes_file(belts_dir/(std::string(sp.id)+"_icon.tex"),encode_ci4_tex0(128,32,full_icon));
             // Extract authentic Revenge title banner TEX\0 when available
             if (sp.prim_banner_tex0 != 0u) {
                 if (const ri::Bytes* bn = get_file(sp.prim_game, sp.prim_banner_tex0)) {
@@ -516,11 +545,12 @@ void belts_ensure_loaded() {
     // Check ROMs if manifest missing/stale (or to pick up newly added ROMs)
     const fs::path roms_dir = arcade::program_folder() / "roms";
     std::error_code ec;
-    if (need_extract && fs::is_directory(roms_dir, ec)) {
+    if (fs::is_directory(roms_dir, ec)) {
         try {
             ri::Roms R(roms_dir);
             rom_mask = detect_rom_mask(R);
-            if (rom_mask != 0u) {
+            if (rom_mask == 0u) return;
+            if (need_extract || mf.value("roms_mask",0u)!=rom_mask) {
                 extract_all_from_roms(belts_dir, R, rom_mask);
                 std::ifstream in(mf_path, std::ios::binary);
                 if (in) mf = json::parse(in, nullptr, false);
