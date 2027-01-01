@@ -264,6 +264,7 @@ struct Wrestler {
     // (2026-11-13, nmhandler) What a stock folder gives, besides the fields above: which record fields it has at all (the
     // others are the built-in's), each costume's own, and the photos of costumes with one of their own.
     bool has_name = false, has_short = false, has_nick = false;
+    std::array<std::string,4> p6_relations{};
     bool keep_relations = false;    // Explicit opt-in to keep moveset allies/manager on derived wrestlers
     bool clear_weapon = false;      // Explicit "weapon": null clears inherited favourite weapon
     struct Costume { std::string name, short_name, nick; bool has_name = false, has_short = false, has_nick = false;
@@ -1959,7 +1960,7 @@ std::string read_own_moves(const std::filesystem::path& folder, Wrestler& w) {
         const int64_t base = m.contains("on") ? number_of(m["on"]) : -1;
         if (base < 0 || base > 0xFFFF) return "move \"" + name + "\" needs \"on\": the No Mercy move it's played on";
         size_t want_n = 2;
-        if (m.contains("anims") && m["anims"].is_array() && m["anims"].size() >= 2 && m["anims"].size() <= 8) {
+        if (m.contains("anims") && m["anims"].is_array() && m["anims"].size() >= 1 && m["anims"].size() <= 8) {
             want_n = m["anims"].size();
         }
         if (!files(m, want_n, om.pair, wrong)) return "move \"" + name + "\" " + wrong;
@@ -2394,6 +2395,11 @@ std::string read_one(const std::filesystem::path& path, Wrestler& w) {
     w.has_name = j.contains("name") && j["name"].is_string();         // (2026-11-13: for a stock folder, which has no base)
     w.has_short = j.contains("short_name") && j["short_name"].is_string();
     w.has_nick = j.contains("nick") && (j["nick"].is_string() || j["nick"].is_null());
+    if (j.contains("source") && j["source"].contains("p6_relations")) {
+        const auto& refs=j["source"]["p6_relations"];
+        if(refs.is_array() && refs.size()==4)
+            for(size_t n=0;n<4;n++) if(refs[n].is_string()) w.p6_relations[n]=refs[n].get<std::string>();
+    }
     if (j.contains("keep_relations") && j["keep_relations"].is_boolean()) w.keep_relations = j["keep_relations"].get<bool>();
     if (j.contains("weapon") && j["weapon"].is_null()) w.clear_weapon = true;
     // Explicit null on manager/valet/companions/allies ensures no fallback to base wrestler.
@@ -3771,7 +3777,23 @@ size_t wrestler_get_impl(int32_t i, uint8_t* out, size_t cap) {
     put_text(w.short_name, SHORT_BYTES);
     put_text(w.nick, NICK_BYTES);
     for (int k = 0; k < 4 * KEY_BYTES; k++) put8(w.keys.empty() ? 0 : w.keys[size_t(k)]);
-    for (int k = 0; k < MOVES_BYTES; k++) put8(w.moves.empty() ? 0 : w.moves[size_t(k)]);
+    auto packed=w.moves;
+    if(w.keep_relations && w.sid.rfind("backlash_p6_",0)==0 && packed.size()==216) {
+        for(int n=0;n<4;n++) {
+            uint16_t target=0;
+            for(const auto& other:wrestlers) if(!w.p6_relations[n].empty() && other.sid==w.p6_relations[n]) {
+                target=other.id; break;
+            }
+            for(int b=0;b<12;b++){
+                int bit=149+12*n+b;
+                auto& v=packed[184+bit/8];
+                const uint8_t mask=1u<<(7-bit%8);
+                v=(v&~mask)|((target & (1u<<(11-b)))?mask:0);
+            }
+            if(n==3 && !target) packed[184+212/8]&=~(1u<<(7-212%8));
+        }
+    }
+    for (int k=0;k<MOVES_BYTES;k++) put8(packed.empty()?0:packed[size_t(k)]);
     for (int k = 0; k < PHOTO_BYTES; k++) put8(w.photo.empty() ? 0 : w.photo[size_t(k)]);
     for (int k = 0; k < 4 * LOOK_FIELDS; k++) put8(w.looks.empty() ? 0 : w.looks[size_t(k)]);   // (RTW_LOOKS, 2026-11-13)
     put8(w.size < 0 ? 0 : 1);   // (RTW_SIZE, 2026-11-13, revbody: 1 if he has a "size", then it)
@@ -7289,6 +7311,13 @@ void arcade_wrestlers_register_exports() {
     recomp::overlays::register_base_export("recomp_arcade_person_of", person_of);             // (sameperson, 2026-11-27)
     recomp::overlays::register_base_export("recomp_arcade_wrestler_class", wrestler_class);   // (rostertags, 2026-11-21)
     recomp::overlays::register_base_export("recomp_arcade_rivals", rivals_of);
+}
+
+bool arcade_p6_records(int index, std::vector<uint8_t>& records) {
+    if(index<0 || size_t(index)>=wrestlers.size()) return false;
+    const auto& w=wrestlers[size_t(index)];
+    if(w.sid.rfind("backlash_p6_",0)!=0) return false;
+    return read_file_bytes(w.folder/"preview6_records.bin",records) && records.size()==292*74;
 }
 
 bool arcade_p6_palette(int slot) { return slot>=0 && slot<ROM_OVR_SLOTS && g_p6_palette[size_t(slot)]; }

@@ -75,6 +75,7 @@ uint32_t arcade_wrestler_id_native(int32_t i);
 size_t arcade_wrestler_get_native(int32_t i, uint8_t* dst, size_t cap);
 void arcade_wrestlers_prefetch_select(const uint16_t* cur_ids, size_t cur_n,
                                       const uint16_t* adj_ids, size_t adj_n);
+bool arcade_p6_records(int, std::vector<uint8_t>&);
 int32_t arcade_wrestler_slots_native(uint8_t* rdram, int32_t i, uint32_t dst);
 int32_t arcade_stock_slots_native(uint8_t* rdram, int32_t i, uint32_t dst);
 uint32_t arcade_wrestler_class_native(uint32_t id);
@@ -4212,7 +4213,7 @@ bool mu_in_layout_native(u32 p, s32 e) {
 
 // Rebuilds slot s's whole match move table from a move list: layout entries, fixed and derived
 // entries, extra list entries, follow-up moves and the capability bits in the wrestler's bit block.
-void mu_match_build_native(s32 s, u32 l, u32 bits) {
+void mu_match_build_native(s32 s, u32 l, u32 bits, int folder=-1) {
     const u32 recs = static_cast<u32>(nm::record_buffer());
     const nm::view::MatchInfoView mi(bits);
     u16 kept[ML_ENTRIES];
@@ -4274,13 +4275,34 @@ void mu_match_build_native(s32 s, u32 l, u32 bits) {
             nm::view::MoveRecordView(mu_rec_addr(s, e)).flags() |= 0x8000;
         }
     }
+    // Keep Rev 1 move indices in RAM. Only replace matching carriers,
+    // preserving edits, special flags, and the engine's continuation layout.
+    std::vector<uint8_t> records;
+    const bool p6=folder>=0 && arcade_p6_records(folder,records);
+    int applied=0;
+    auto apply_record=[&](int entry,const uint8_t* src) {
+        const auto addr=mu_rec_addr(s,entry);
+        const auto flags=static_cast<u32>(nm::view::MoveRecordView(addr).flags());
+        if (((flags>>8)^src[34])&0x1e) return false;
+        for(int b=0;b<36;b++) nm::ref<u8>(addr+b)=src[b];
+        if(flags&0x8000u) nm::view::MoveRecordView(addr).flags()|=0x8000;
+        return true;
+    };
     s32 n = 0;
     for (s32 e = 0; e < MU_BASE; e++) {
+        const uint8_t* row=p6?records.data()+e*74:nullptr;
+        bool applied_here=false;
+        if(row && (row[0] || row[1]) && (row[0]*256+row[1])==nm::ref<u16>(mu_move_addr(s,e))) {
+            applied_here=apply_record(e,row+2);
+            if(applied_here) ++applied;
+        }
         if (!(static_cast<u32>(nm::view::MoveRecordView(mu_rec_addr(s, e)).flags()) & 0x1E00u)) continue;
         nm::ref<u8>(mu_next_addr(s, e)) = static_cast<u8>(n);
         mu_entry_native(s, MU_BASE + n, nm::ref<s16>(mu_move_addr(s, e)) + 1, recs);
+        if(applied_here) apply_record(MU_BASE+n,row+38);
         if (++n >= 256) break;
     }
+    if(p6) std::fprintf(stderr,"[backlash] match slot %d, profile %d: %d source move records applied\n",int(s),folder,applied);
     // Capability bits that depend on which entries ended up with a move.
     for (u32 t = MU_BITS16; nm::ref<s16>(t) != -1; t += 8u) {
         const s32 e = nm::ref<s16>(t);
@@ -5212,7 +5234,7 @@ void roster_match_moves_post() {
         }
         mi.move_bits() = static_cast<s32>(g_match_b38);
         mi.special_move_bits() = g_match_b3c;
-        mu_match_build_native(g_match_slot, g_share.list_buf_addr, g_match_bits);
+        mu_match_build_native(g_match_slot, g_share.list_buf_addr, g_match_bits, g_match_list);
         if (is_game_ptr(g_share.dbg_moves_list_addr)) {
             nm::ref<u32>(g_share.dbg_moves_list_addr + 4u) += 1u;
             nm::ref<u32>(g_share.dbg_moves_list_addr + 8u) = static_cast<u32>(g_match_list);

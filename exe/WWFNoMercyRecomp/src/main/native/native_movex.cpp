@@ -234,11 +234,11 @@ inline void mx_n_set(s32 s, s32 e, u8 v) {
     nm::ref<u8>(g_share.mx_n_addr + static_cast<u32>(s) * MX_E + static_cast<u32>(e)) = v;
 }
 // Assigns custom file `f` to an entry unless one is already set; the participant count is
-// clamped to 2..255 and the slot is flagged as having custom animations.
+// clamped to 1..255 (zero defaults to two) and the slot is flagged as having custom animations.
 inline void put_file_native(s32 s, s32 e, u16 f, u32 n) {
     if (!f || e < 0 || e >= MX_E || mx_file_get(s, e)) return;
     mx_file_set(s, e, f);
-    mx_n_set(s, e, static_cast<u8>(n < 2u ? 2u : (n > 255u ? 255u : n)));
+    mx_n_set(s, e, static_cast<u8>(n == 0u ? 2u : (n > 255u ? 255u : n)));
     nm::ref<u8>(g_share.mx_any_addr + static_cast<u32>(s)) = 1u;
 }
 

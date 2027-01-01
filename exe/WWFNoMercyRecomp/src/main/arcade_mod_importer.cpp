@@ -984,6 +984,24 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
     // numbers which must never be passed directly to the Rev 1 runtime.
     const auto& seq=files(0x1f0);
     const auto& rev=stock(0x1f0);
+    const auto& records=files(0x1ef);
+    const auto& indices=files(0x1f1);
+    const auto& headers=files(0x2bf);
+    const auto& nmRecords=stock(0x1ef);
+    const auto& nmIndices=stock(0x1f1);
+    auto record=[](const Bytes& data,const Bytes& ids,int move) {
+        const size_t offset=36u*be16(ids,2u*move);
+        if (offset+36>data.size()) throw std::runtime_error("Bad move record");
+        return Bytes(data.begin()+offset,data.begin()+offset+36);
+    };
+    std::map<Bytes,std::vector<int>> carriers;
+    for (size_t t=20;t+20<=rev.size();t+=20)
+        if(be16(rev,t)) carriers[record(nmRecords,nmIndices,int(t/2))].push_back(int(t/2));
+    auto hex=[](const Bytes& bytes){
+        std::string text;
+        for(auto v:bytes) text+=strf("%02x",v);
+        return text;
+    };
     std::map<Bytes,int> lookup;
     for (size_t t=0;t+20<=rev.size();t+=20)
         if (be16(rev,t)) lookup.emplace(Bytes(rev.begin()+t,rev.begin()+t+20),int(t/2));
@@ -1057,16 +1075,131 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
             for(int i=0;i<292;++i) if(mapped[i]>0 && mapped[i]==be16(row.slots,6*i)) ++score;
             if(score>best){best=score;fallback=&row;}
         }
-        int missing=0;
-        nlohmann::json slots=nlohmann::json::array();
+        int missing=0,custom=0;
+        Bytes overrides(292*74,0);
+        nlohmann::json own=nlohmann::json::object(),slots=nlohmann::json::array();
+        // Keep the complete source layout for diagnostics. Never hand a Preview 6
+        // move number directly to the shorter Rev 1 tables.
+        write_file(dir/"preview6_moves.bin",files(be16(rom,off+10)));
+        write_file(dir/"preview6_slots.bin",raw);
+        write_file(dir/"preview6_abilities.bin",p6.rbytes(A,110));
+        w["keep_relations"]=true;
+        w["source"]["p6_relations"]=nlohmann::json::array();
+        for(int rel=0;rel<4;rel++){
+            unsigned code=0;
+            for(int bit=149+12*rel;bit<161+12*rel;bit++)
+                code=(code<<1)|((cpu.at(bit/8)>>(7-bit%8))&1);
+            std::string target;
+            for(int n=1;code && n<=95;n++) if(be16(rom,0x1bd220+(n-1)*80)==code)
+                target=strf("backlash_p6_%03d",n);
+            w["source"]["p6_relations"].push_back(target);
+        }
+        // A library animation uses a stock move as its gameplay carrier.
+        // Match all 36 gameplay bytes and the continuation where applicable.
+        auto animations=[&](int source,int count,nlohmann::json& out) {
+            const int start=0x3322+int(int16_t(be16(seq,2*source)));
+            if(start<0x2dd9 || size_t(start+count-0x2dd9)*36>headers.size()) return false;
+            // The low flag on P6 motion offsets is not the ordinary file
+            // compression bit. Read the actual frame stream and check its extent.
+            std::vector<Bytes> streams;
+            for(int k=0;k<count;k++){
+                const size_t addr=0x348a0fa+4u*(start+k-1);
+                const size_t lo=0x34d220+(be32(rom,addr)&~1u);
+                const size_t hi=0x34d220+(be32(rom,addr+4)&~1u);
+                if(hi>rom.size() || hi<lo+4) return false;
+                const size_t frames=be16(rom,lo+2);
+                // A zero frame partner on a solo action is an empty marker.
+                if (!frames && count==2 && k==1) break;
+                if (!frames || hi-lo<102) return false;
+                streams.emplace_back(rom.begin()+lo,rom.begin()+hi);
+                const size_t available=2*((hi-lo-4)/98);
+                if (frames>available) {
+                    // A handful of P6 headers run past their actual data.
+                    // Keep all complete poses without accessing the next file.
+                    put_be16(streams.back().data()+2,uint16_t(available));
+                    w["source"]["bounded_animations"][strf("%04x",start+k)]={frames,available};
+                }
+            }
+            fs::create_directories(dir/"moves");
+            for(int k=0;k<int(streams.size());k++){
+                const auto file=strf("anim_%04x.bin",start+k);
+                if(!fs::exists(dir/"moves"/file)) write_file(dir/"moves"/file,streams[k]);
+                auto h=headers.begin()+36*(start+k-0x2dd9);
+                out["anims"].push_back(file);
+                out["records"].push_back(hex(Bytes(h,h+36)));
+            }
+            return true;
+        };
         for(int i=0;i<292;++i) {
             int t=i*6;
-            bool use=mapped[i]>0;
-            if(mapped[i]<0) ++missing;
-            const auto& v=use?raw:fallback->slots;
-            slots.push_back({use?mapped[i]:int(be16(v,t)),v[t+2]&1,v[t+3]&1,v[t+4]&1});
+            const int source=be16(raw,t);
+            const int prior=be16(fallback->slots,t);
+            nlohmann::json selected=mapped[i];
+            if (mapped[i]<0 && size_t(source)*2+2<=seq.size() && !be16(seq,2*source)) {
+                // Script-only and reserved slots have no primary animation.
+                const auto src=record(records,indices,source);
+                if (!be16(indices,2*source)) selected=0;
+                else if (auto same=carriers.find(src);same!=carriers.end()) selected=same->second.front();
+                else {selected=prior; ++missing;}
+            } else if (mapped[i]<0) {
+                selected=prior;
+                const auto key=strf("p6_%d",source);
+                if (!own.contains(key) && size_t(source+1)*2+2<=seq.size() && be16(seq,2*source)) {
+                    const auto src=record(records,indices,source);
+                    const bool chain=(be32(src,32)&0x1e00)!=0;
+                    auto found=carriers.find(src);
+                    {
+                        int carrier=0;
+                        if(found!=carriers.end()) for(int candidate:found->second) {
+                            if(chain && record(nmRecords,nmIndices,candidate+1)!=record(records,indices,source+1)) continue;
+                            if (!carrier || candidate==prior) carrier=candidate;
+                            if (carrier==prior) break;
+                        }
+                        // For expanded moves use a carrier with the same continuation
+                        // layout, then install the original record before the chain is built.
+                        if (!carrier) {
+                            int bestScore=-1;
+                            for (const auto& pair:carriers) {
+                                const auto& row=pair.first;
+                                if ((be32(row,32)^be32(src,32))&0x1e00) continue;
+                                int score=0;
+                                for (int b=0;b<36;b++) if(row[b]==src[b]) score+=b>=32?20:1;
+                                for (const int candidate:pair.second) {
+                                    const int rank=score+(candidate==prior?12:0);
+                                    if(rank>bestScore){bestScore=rank;carrier=candidate;}
+                                }
+                            }
+                        }
+                        nlohmann::json move={{"on",carrier}};
+                        if (carrier && animations(source,2,move) &&
+                            (!chain || animations(source+1,4,move["then"])))
+                            own[key]=std::move(move);
+                    }
+                }
+                if(own.contains(key)){selected="own:"+key; ++custom;}
+                else {++missing; w["source"]["fallback_entries"].push_back(i);}
+            }
+            if (source && (mapped[i]>0 || own.contains(strf("p6_%d",source)))) {
+                const int carrier=mapped[i]>0 ? mapped[i] : own.at(strf("p6_%d",source)).at("on").get<int>();
+                auto src=record(records,indices,source);
+                auto target=record(nmRecords,nmIndices,carrier);
+                const bool chain=be32(src,32)&0x1e00;
+                if (!((be32(src,32)^be32(target,32))&0x1e00)) {
+                    const size_t start=i*74;
+                    put_be16(overrides.data()+start,uint16_t(carrier));
+                    std::copy(src.begin(),src.end(),overrides.begin()+start+2);
+                    if(chain) {
+                        auto next=record(records,indices,source+1);
+                        std::copy(next.begin(),next.end(),overrides.begin()+start+38);
+                    }
+                }
+            }
+            slots.push_back({selected,raw[t+2]&1,raw[t+3]&1,raw[t+4]&1});
         }
         w["rom_files_dir"]="_rom_files";
+        write_file(dir/"preview6_records.bin",overrides);
+        if(!own.empty()) write_file(dir/"moves"/"movex.json",nlohmann::json{{"moves",own}}.dump());
+        w["source"]["custom_move_slots"]=custom;
         w["source"]["unmatched_moves"]=missing;
         w["based_on"]=strf("0x%04X",fallback->id);
         std::string packed;

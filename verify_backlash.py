@@ -10,7 +10,7 @@ def require(cond, path):
 
 
 def check(game):
-    videos = fallbacks = 0
+    videos = fallbacks = custom = 0
     for n in range(1, 96):
         sid = f"backlash_p6_{n:03d}"
         root = game / "wrestlers" / "WWF Backlash" / sid
@@ -21,6 +21,33 @@ def check(game):
         fallbacks += item["source"]["unmatched_moves"]
         slots = json.loads((root / "moves.json").read_text())["slots"]
         require(len(slots) == 292 and all(len(s) == 4 for s in slots), root)
+        require(item.get("keep_relations") and len(item["source"]["p6_relations"]) == 4, root)
+        raw = (root / "preview6_slots.bin").read_bytes()
+        require(len(raw) == 292*6, root)
+        require((root / "preview6_moves.bin").stat().st_size == 320, root)
+        require((root / "preview6_abilities.bin").stat().st_size == 110, root)
+        require((root / "preview6_records.bin").stat().st_size == 292*74, root)
+        folder = root / "moves"
+        own = json.loads((folder / "movex.json").read_text())["moves"] if (folder / "movex.json").exists() else {}
+        count = 0
+        for index, slot in enumerate(slots):
+            entry = raw[index*6:index*6+6]
+            require(slot[1:] == [v & 1 for v in entry[2:5]], root)
+            if int.from_bytes(entry[:2], "big") == 0:
+                require(slot[0] == 0, root)
+            if isinstance(slot[0], str):
+                require(slot[0].startswith("own:") and slot[0][4:] in own, root)
+                count += 1
+        require(count == item["source"]["custom_move_slots"], root)
+        custom += count
+        for action in own.values():
+            for section in [action] + ([action["then"]] if "then" in action else []):
+                require(len(section["anims"]) == len(section["records"]), folder)
+                for file, record in zip(section["anims"], section["records"]):
+                    require(Path(file).name == file and len(bytes.fromhex(record)) == 36, folder)
+                    data = (folder / file).read_bytes()
+                    frames = int.from_bytes(data[2:4], "big")
+                    require(frames and len(data) >= 4 + 98*((frames+1)//2), folder / file)
         model = root / "model"
         info = json.loads((model / "model.json").read_text())
         require(len(info["costumes"]) == len(item["looks"]) == 4, root)
@@ -80,7 +107,7 @@ def check(game):
         require(r["has_banner"] and r["has_icon"] and r["has_waist"], r["id"])
         for suffix in ("banner.tex", "icon.tex", "pal.bin", "tex.bin"):
             require((belts / (r["id"] + "_" + suffix)).stat().st_size > 0, r["id"])
-    print(f"95 wrestlers, 380 looks and portraits, {fallbacks} fallback slots, "
+    print(f"95 wrestlers, 380 looks and portraits, {custom} custom move slots, {fallbacks} fallback slots, "
           f"95 themes, {videos} videos, 16 arenas, 11 titles checked.")
 
 
