@@ -75,6 +75,7 @@ uint32_t arcade_wrestler_id_native(int32_t i);
 size_t arcade_wrestler_get_native(int32_t i, uint8_t* dst, size_t cap);
 void arcade_wrestlers_prefetch_select(const uint16_t* cur_ids, size_t cur_n,
                                       const uint16_t* adj_ids, size_t adj_n);
+bool arcade_p6_layout(int, std::vector<int>&, int&);
 bool arcade_p6_records(int, std::vector<uint8_t>&);
 int32_t arcade_wrestler_slots_native(uint8_t* rdram, int32_t i, uint32_t dst);
 int32_t arcade_stock_slots_native(uint8_t* rdram, int32_t i, uint32_t dst);
@@ -4176,12 +4177,27 @@ inline bool ml_given_rdram(u32 l, s32 e) {
 
 // Menu side of a folder move list: writes each supplied entry's move number and three flag bits into
 // the menu's unpacked slot table, following the layout for this moveset kind.
-void mu_menu_put_native(u32 l, u32 slots, u32 abil_out) {
-    const s32 kind = nm::ref<s16>(abil_out);
-    const u32 p0 = nm::ref<u32>(MU_LAYOUTS + 4u * static_cast<u32>(kind));
-    if (!is_game_ptr(p0)) return;
-    for (u32 p = p0; nm::ref<s16>(p) != -1; p += 10u) {
-        const s32 e = nm::ref<s16>(p);
+struct MovesLayout {
+    std::vector<int> slots;
+    bool contains[ML_ENTRIES]={};
+    int preview_kind=-1;
+    MovesLayout(int folder,int kind) {
+        if(!arcade_p6_layout(folder,slots,preview_kind)){
+            if(kind<0 || kind>1) return;
+            const u32 first=nm::ref<u32>(MU_LAYOUTS+4u*static_cast<u32>(kind));
+            if(!is_game_ptr(first)) return;
+            for(u32 p=first;nm::ref<s16>(p)!=-1;p+=10u){
+                int e=nm::ref<s16>(p);
+                if(e>=0 && e<ML_ENTRIES) slots.push_back(e);
+            }
+        }
+        for(int e:slots) contains[e]=true;
+    }
+};
+
+void mu_menu_put_native(u32 l, u32 slots, u32 abil_out,int folder) {
+    const MovesLayout layout(folder,nm::ref<s16>(abil_out));
+    for(int e:layout.slots){
         if (e < 0 || e >= ML_ENTRIES || !ml_given_rdram(l, e)) continue;
         const nm::view::MoveSlotEntryView entry(slots + 6u * static_cast<u32>(e));
         const u32 f = ml_flags_rdram(l, e);
@@ -4201,14 +4217,6 @@ void mu_entry_native(s32 s, s32 e, s32 move, u32 recs) {
     const u32 from = recs + 36u * static_cast<u32>(r);
     const u32 to = mu_rec_addr(s, e);
     for (u32 b = 0; b < 36u; b += 4u) nm::ref<u32>(to + b) = nm::ref<u32>(from + b);
-}
-
-// True when entry e appears in a slot layout list.
-bool mu_in_layout_native(u32 p, s32 e) {
-    for (; nm::ref<s16>(p) != -1; p += 10u) {
-        if (nm::ref<s16>(p) == e) return true;
-    }
-    return false;
 }
 
 // Rebuilds slot s's whole match move table from a move list: layout entries, fixed and derived
@@ -4236,9 +4244,8 @@ void mu_match_build_native(s32 s, u32 l, u32 bits, int folder=-1) {
         nm::ref<u16>(mu_move_addr(s, e)) = 0u;
         nm::ref<u16>(mu_recix_addr(s, e)) = 0u;
     }
-    const u32 p0 = nm::ref<u32>(MU_LAYOUTS + ((static_cast<u32>(mi.ability_bits()) & 2u) ? 4u : 0u));
-    for (u32 p = p0; nm::ref<s16>(p) != -1; p += 10u) {
-        const s32 e = nm::ref<s16>(p);
+    const MovesLayout layout(folder,(static_cast<u32>(mi.ability_bits()) & 2u) ? 1 : 0);
+    for(int e:layout.slots){
         mu_entry_native(s, e, static_cast<s16>(kept[e]), recs);
         if (special[e]) nm::view::MoveRecordView(mu_rec_addr(s, e)).flags() |= 0x8000;
     }
@@ -4269,7 +4276,10 @@ void mu_match_build_native(s32 s, u32 l, u32 bits, int folder=-1) {
     }
     // Supplied entries outside the layout, then follow-up records for moves that chain.
     for (s32 e = 0; e < ML_ENTRIES; e++) {
-        if (!ml_given_rdram(l, e) || !ml_move_rdram(l, e) || mu_in_layout_native(p0, e)) continue;
+        // Preview 6 has editable entries that Rev 1 derives. Restore them
+        // after the stock pass, including deliberately empty move IDs.
+        if (!ml_given_rdram(l,e)) continue;
+        if (layout.contains[e] ? layout.preview_kind<0 : !ml_move_rdram(l,e)) continue;
         mu_entry_native(s, e, static_cast<s16>(ml_move_rdram(l, e)), recs);
         if (ml_flags_rdram(l, e) & 4u) {
             nm::view::MoveRecordView(mu_rec_addr(s, e)).flags() |= 0x8000;
@@ -4302,7 +4312,7 @@ void mu_match_build_native(s32 s, u32 l, u32 bits, int folder=-1) {
         if(applied_here) apply_record(MU_BASE+n,row+38);
         if (++n >= 256) break;
     }
-    if(p6) std::fprintf(stderr,"[backlash] match slot %d, profile %d: %d source move records applied\n",int(s),folder,applied);
+    if(p6) std::fprintf(stderr,"[backlash] match slot %d, profile %d: %d source move records applied, kind %d, layout %d\n",int(s),folder,applied,layout.preview_kind,int(layout.slots.size()));
     // Capability bits that depend on which entries ended up with a move.
     for (u32 t = MU_BITS16; nm::ref<s16>(t) != -1; t += 8u) {
         const s32 e = nm::ref<s16>(t);
@@ -5110,7 +5120,7 @@ void roster_moves_post() {
     if (!g_shared.load(std::memory_order_acquire)) return;
     cells_off_native();
     if (g_menu_list >= 0) {
-        mu_menu_put_native(g_share.list_buf_addr, g_menu_slots, g_menu_abil);
+        mu_menu_put_native(g_share.list_buf_addr, g_menu_slots, g_menu_abil,g_menu_list);
         if (is_game_ptr(g_share.dbg_moves_list_addr)) {
             nm::ref<u32>(g_share.dbg_moves_list_addr + 0u) += 1u;
             nm::ref<u32>(g_share.dbg_moves_list_addr + 8u) = static_cast<u32>(g_menu_list);

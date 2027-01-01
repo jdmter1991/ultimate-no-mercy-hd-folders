@@ -959,6 +959,58 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
 namespace ri {
 // Only reached for the verified Preview 6 image. FolderMaker stages all output
 // before the standard first-run ownership and conflict checks.
+// Insert complete AKI pose midpoints only for the three short Preview 6
+// streams. Preserve the header and every source key. The paired streams
+// share insertion times to keep attacker and victim aligned.
+static bool p6_fill_motion(Bytes& src,int id) {
+    const int keys=int((src.size()-4)/98);
+    const int missing=(be16(src,2)+1)/2-keys;
+    if(!(id==0x4956 && keys==22 && missing==16) &&
+       !((id==0x49f4 || id==0x49f5) && keys==(id==0x49f4?49:51) && missing==3)) return false;
+    Bytes dst(src.begin(),src.begin()+4);
+    auto midpoint=[](unsigned a,unsigned b,unsigned sign) -> unsigned {
+        auto value=[sign](unsigned x){return int(x&(sign-1))*(x&sign?-1:1);};
+        const int v=(value(a)+value(b))/2;
+        return v<0 ? sign|unsigned(-v) : unsigned(v);
+    };
+    int added=0;
+    for(int i=0;i<keys;++i){
+        const size_t at=4+98*i;
+        dst.insert(dst.end(),src.begin()+at,src.begin()+at+98);
+        if(added==missing || i!=(2*added+1)*(id==0x4956?21:48)/(2*missing)) continue;
+        ++added;
+        size_t out=dst.size();
+        dst.resize(out+98);
+        for(size_t p=at;p<at+98;){
+            if(p+4>at+98) return false;
+            const auto a=be32(src,p), b=be32(src,p+98);
+            const unsigned type=a>>30;
+            if(type!=(b>>30)) return false;
+            uint32_t word=type<<30;
+            for(int shift=0;shift<30;shift+=10){
+                const int x=(a>>shift)&1023, y=(b>>shift)&1023;
+                const int delta=((y-x+1536)%1024)-512;
+                word|=uint32_t((x+delta/2+1024)%1024)<<shift;
+            }
+            put_be32(dst.data()+out,word);
+            out+=4; p+=4;
+            if(type==2){
+                if(p+4>at+98) return false;
+                const auto x=be32(src,p), y=be32(src,p+98);
+                put_be32(dst.data()+out,midpoint(x,y,1024) |
+                    (midpoint(x>>11,y>>11,1024)<<11) | (midpoint(x>>22,y>>22,512)<<22));
+                p+=4; out+=4;
+            } else if(type==3){
+                if(p+3>at+98) return false;
+                for(int k=0;k<3;++k,++p) dst[out++]=uint8_t(midpoint(src[p],src[p+98],128));
+            }
+        }
+    }
+    if(added!=missing) return false;
+    src.swap(dst);
+    return true;
+}
+
 std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const fs::path& data, const fs::path& tmp) {
     const auto& rom = *R.rom("backlash_p6");
     const auto& files = *R.files("backlash_p6");
@@ -1008,6 +1060,18 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
     Bytes ram(0x800000);
     std::memcpy(ram.data()+0x400,rom.data()+0x1000,0x56310);
     std::memcpy(ram.data()+0x400000,rom.data()+0x1bc1e0,0x34d220-0x1bc1e0);
+    // Preview 6's unpacker at ROM 0x82f4 skips the stock kind lookup.
+    // All three ability kinds use the first pointer at 0x8004437c.
+    Bytes layout(166*2);
+    bool used[292]={};
+    const size_t table=be32(rom,0x44f7c)-0x80000000u+0xc00u;
+    if(table>=rom.size() || rom.size()-table<1662 || be16(rom,table+1660)!=0xffff) return {};
+    for(int i=0;i<166;++i){
+        const unsigned slot=be16(rom,table+10*i);
+        if(slot>=292 || used[slot]) return {};
+        used[slot]=true;
+        put_be16(layout.data()+2*i,slot);
+    }
     Emu p6(ram);
     std::memcpy(ram.data()+0x400,vanilla.data()+0x1000,0x56310);
     Emu nm(ram);
@@ -1082,6 +1146,7 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
         // move number directly to the shorter Rev 1 tables.
         write_file(dir/"preview6_moves.bin",files(be16(rom,off+10)));
         write_file(dir/"preview6_slots.bin",raw);
+        write_file(dir/"preview6_layout.bin",layout);
         write_file(dir/"preview6_abilities.bin",p6.rbytes(A,110));
         w["keep_relations"]=true;
         w["source"]["p6_relations"]=nlohmann::json::array();
@@ -1114,10 +1179,8 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
                 streams.emplace_back(rom.begin()+lo,rom.begin()+hi);
                 const size_t available=2*((hi-lo-4)/98);
                 if (frames>available) {
-                    // A handful of P6 headers run past their actual data.
-                    // Keep all complete poses without accessing the next file.
-                    put_be16(streams.back().data()+2,uint16_t(available));
-                    w["source"]["bounded_animations"][strf("%04x",start+k)]={frames,available};
+                    if(!p6_fill_motion(streams.back(),start+k)) return false;
+                    w["source"]["interpolated_animations"][strf("%04x",start+k)]={available,frames};
                 }
             }
             fs::create_directories(dir/"moves");

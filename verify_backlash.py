@@ -1,5 +1,6 @@
 """Read-only check of the files created by the optional Preview 6 importer."""
 import json
+import struct
 from pathlib import Path
 import sys
 
@@ -11,6 +12,9 @@ def require(cond, path):
 
 def check(game):
     videos = fallbacks = custom = 0
+    shared = None
+    repaired = set()
+    durations = {"4956": (44,76), "49f4": (98,104), "49f5": (102,108)}
     for n in range(1, 96):
         sid = f"backlash_p6_{n:03d}"
         root = game / "wrestlers" / "WWF Backlash" / sid
@@ -25,7 +29,19 @@ def check(game):
         raw = (root / "preview6_slots.bin").read_bytes()
         require(len(raw) == 292*6, root)
         require((root / "preview6_moves.bin").stat().st_size == 320, root)
-        require((root / "preview6_abilities.bin").stat().st_size == 110, root)
+        abilities = (root / "preview6_abilities.bin").read_bytes()
+        kind = int.from_bytes(abilities[:2], "big")
+        require(len(abilities) == 110 and kind <= 2 and (kind == 2) == (n in (7,45)), root)
+        layout = struct.unpack(">166H", (root / "preview6_layout.bin").read_bytes())
+        require(len(set(layout)) == 166 and max(layout) < 292, root)
+        if shared is None:
+            shared = layout
+        require(layout == shared, root)
+        for key, pair in item["source"].get("interpolated_animations", {}).items():
+            require(durations.get(key) == tuple(pair), root)
+            motion = (root / "moves" / f"anim_{key}.bin").read_bytes()
+            require(int.from_bytes(motion[2:4], "big") == pair[1] and len(motion) == 4+98*(pair[1]//2), root)
+            repaired.add(key)
         require((root / "preview6_records.bin").stat().st_size == 292*74, root)
         folder = root / "moves"
         own = json.loads((folder / "movex.json").read_text())["moves"] if (folder / "movex.json").exists() else {}
@@ -99,6 +115,7 @@ def check(game):
             require((files / f"{p+1:04X}.bin").stat().st_size in (1032, 2056), root)
         for fid in (0x909, 0x90b):
             require((root / "rom_files" / f"{fid:04X}.bin").stat().st_size == 32, root)
+    require(repaired == set(durations), game)
     belts = game / "content" / "belts"
     rows = json.loads((belts / "manifest.json").read_text())["belts"]
     p6 = [r for r in rows if r["source_game"] == "backlash_p6"]
@@ -107,7 +124,7 @@ def check(game):
         require(r["has_banner"] and r["has_icon"] and r["has_waist"], r["id"])
         for suffix in ("banner.tex", "icon.tex", "pal.bin", "tex.bin"):
             require((belts / (r["id"] + "_" + suffix)).stat().st_size > 0, r["id"])
-    print(f"95 wrestlers, 380 looks and portraits, {custom} custom move slots, {fallbacks} fallback slots, "
+    print(f"95 wrestlers, shared 166-slot layout, 3 interpolated streams, 380 looks and portraits, {custom} custom move slots, {fallbacks} fallback slots, "
           f"95 themes, {videos} videos, 16 arenas, 11 titles checked.")
 
 

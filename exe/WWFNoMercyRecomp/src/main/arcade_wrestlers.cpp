@@ -7313,6 +7313,27 @@ void arcade_wrestlers_register_exports() {
     recomp::overlays::register_base_export("recomp_arcade_rivals", rivals_of);
 }
 
+bool arcade_p6_layout(int index,std::vector<int>& slots,int& kind) {
+    if(index<0 || size_t(index)>=wrestlers.size()) return false;
+    const auto& w=wrestlers[size_t(index)];
+    if(w.sid.rfind("backlash_p6_",0)!=0) return false;
+    std::vector<uint8_t> bytes,abilities;
+    if(!read_file_bytes(w.folder/"preview6_layout.bin",bytes) || bytes.size()!=332 ||
+       !read_file_bytes(w.folder/"preview6_abilities.bin",abilities) || abilities.size()!=110 ||
+       abilities[0]!=0 || abilities[1]>2) return false;
+    bool seen[292]={};
+    std::vector<int> entries;
+    for(size_t p=0;p<bytes.size();p+=2){
+        int e=bytes[p]*256+bytes[p+1];
+        if(e>=292 || seen[e]) return false;
+        entries.push_back(e);
+        seen[e]=true;
+    }
+    kind=abilities[1];
+    slots.swap(entries);
+    return true;
+}
+
 bool arcade_p6_records(int index, std::vector<uint8_t>& records) {
     if(index<0 || size_t(index)>=wrestlers.size()) return false;
     const auto& w=wrestlers[size_t(index)];

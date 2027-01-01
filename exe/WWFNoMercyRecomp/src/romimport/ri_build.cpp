@@ -494,7 +494,7 @@ static std::vector<FolderMaker> folder_makers() {
                       for (auto& [name, text] : files) write_file(tmp / "_older" / std::to_string(fm) / "Revenge" / sid / name, text);
               return made; }, nullptr, 15 },
         { "backlash_p6", SRC_BACKLASH_P6, [](Roms& R, const BuildPaths& P, const fs::path& tmp) {
-              return backlash_folders(R, P.data, tmp); }, nullptr, 9 },
+              return backlash_folders(R, P.data, tmp); }, nullptr, 10 },
         { "wm2000", SRC_WM2000, [](Roms& R, const BuildPaths& P, const fs::path& tmp) {
               // (wm2k_import.py + wm2k_refresh.py: ri_wmimport -- the 56 men, the two built-in ports left out as the Python does)
               WmImportData D{ { P.data }, P.data / "handlers" / "wm2000" / "wrestlers", P.data / "roster_ids.json" };
