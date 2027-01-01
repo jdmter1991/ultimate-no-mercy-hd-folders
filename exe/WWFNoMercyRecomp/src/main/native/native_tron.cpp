@@ -761,7 +761,7 @@ int tron_music_impl(int on) {
             ? arcade_entrance_media_native(
                   static_cast<s32>(call_roster_folder_number(
                       static_cast<u32>(static_cast<s32>(nm::ptr<s32>(nm::addr::match_slot_superstars)[who])) & 0xFFFFu)),
-                  0, 1)
+                  (static_cast<s32>(nm::ptr<s32>(nm::addr::match_slot_costumes)[who])&3)<<4, 1)
             : 0;
         native_bits() = nb;
         return nb;
@@ -797,7 +797,7 @@ void tron_songless_entrance() {
     const s32 v = call_arcade_entrant_video();
     tron_v() = v > 0 ? v : 0;
     vid_k() = -1; vid_left() = 0; vid_ready() = 0;
-    const s32 nb = arcade_entrance_media_native(static_cast<s32>(call_roster_folder_number(slot_id & 0xFFFFu)), 0, 1);
+    const s32 nb = arcade_entrance_media_native(static_cast<s32>(call_roster_folder_number(slot_id & 0xFFFFu)), (static_cast<s32>(nm::ptr<s32>(nm::addr::match_slot_costumes)[who])&3)<<4, 1);
     native_bits() = nb;
     music_on() = nb != 0 ? 1 : 0;
 }
@@ -1065,7 +1065,7 @@ void tron_main_impl() {
     tron_songless_entrance();
     // Full entrances silence the previous BGM several times as the shot changes.
     // Keep host playback owned by the active walker until that walk actually ends.
-    if (std::getenv("WCW_FORGE_LIBRARY")) {
+    {
         const int st=active_entrance_step(), who=static_cast<int>(nm::entering_entrant());
         int id=-1;
         if (st>=3 && st<=25 && (st-3)%6<=4 && who>=0 && who<4 &&

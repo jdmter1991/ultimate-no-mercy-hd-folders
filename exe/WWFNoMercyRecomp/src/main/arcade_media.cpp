@@ -926,6 +926,12 @@ std::atomic<bool> g_show_theme_playing{ false };
 int32_t entrance_media_impl(int32_t id, int32_t variant, int32_t on) {
     static int walker=-1, walker_type=-1, bits_live=0;
     if(on==3){
+        // Preview 6 imports are native folders. Hold the selected track across
+        // camera cuts even when no external library process is running.
+        if (id>=0 && !std::getenv("WCW_FORGE_LIBRARY") && walker!=id) {
+            const auto media=files_of(id & 0xFFFF,std::string());
+            if (media.theme.parent_path().filename().string().rfind("backlash_p6_",0)!=0) id=-1;
+        }
         if(walker==id && (id<0 || walker_type==variant))return bits_live;
         walker_type=variant;
         bool ended=bits_live!=0;
@@ -961,6 +967,15 @@ int32_t entrance_media_impl(int32_t id, int32_t variant, int32_t on) {
     g_show_theme_playing.store(false, std::memory_order_release);
 
     Files use = files_of(id & 0xFFFF, std::string());
+    if ((variant & 48) && !use.theme.empty()) {
+        const auto alt=use.theme.parent_path()/("entrance_c"+std::to_string((variant>>4)&3));
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(alt/"theme.bin",ec) && std::filesystem::is_regular_file(alt/"theme.meta",ec)) {
+            use.theme=alt/"theme.bin";
+            use.video=std::filesystem::is_regular_file(alt/"video.bin",ec) ? alt/"video.bin" : std::filesystem::path{};
+            use.video_sound=false;
+        }
+    }
     if((variant & 48) && !use.video.empty() && std::getenv("WCW_FORGE_LIBRARY")){
         auto alternate=use.video.parent_path()/("titantron_c"+std::to_string((variant>>4)&3)+".m2v");
         if(std::filesystem::is_regular_file(alternate))use.video=alternate;

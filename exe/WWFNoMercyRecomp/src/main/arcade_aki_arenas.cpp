@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 using Bytes = std::vector<uint8_t>;
 
-constexpr int AKI_ARENAS_VERSION = 12;
+constexpr int AKI_ARENAS_VERSION = 13;
 const char* const RECORD_KEY = "aki_arenas";
 
 // Writes one line to the error log with the "[aki_arenas]" prefix and flushes
@@ -1178,6 +1178,20 @@ static void build_backlash_arenas(ri::Roms& roms,const fs::path& out) {
         std::ofstream label_file(dir/"label.bin",std::ios::binary);
         if(!label_file.write(reinterpret_cast<const char*>(label.data()),label.size()))
             throw std::runtime_error("Preview 6 arena label write failed");
+        // TRON ARENA TBL stores the high halfwords of six floats for
+        // each screen. The first pair belongs to the other camera pass.
+        const size_t screens=0x202af0+60*j+28;
+        for (int q=0;q<2;++q) {
+            json screen=json::array();
+            for (int k=0;k<6;++k) {
+                uint32_t bits=half(screens+12*q+2*k)<<16;
+                float value; std::memcpy(&value,&bits,4);
+                screen.push_back(value);
+            }
+            if (screen[3].get<float>()>0 && screen[4].get<float>()>0 &&
+                (!q || screen!=row["p6_screens"][0])) row["p6_screens"].push_back(screen);
+        }
+        row["has_titantron"]=row.contains("p6_screens");
         size_t start=0x1c07a0+96*j;
         for(unsigned k=0;k<half(start+94);++k) {
             unsigned mesh=half(start+2*k),pal=half(start+48+2*k);

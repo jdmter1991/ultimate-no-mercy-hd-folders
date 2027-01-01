@@ -294,6 +294,7 @@ struct Arena {
     bool has_rope_colors = false;                         // explicit 3x4x3 per-rope RGB overrides in arena.json["rope_colors"]
     uint8_t rope_colors[3][4][3] = {};                    // [rope 0=bot..2=top][corner 0..3][r,g,b]
     bool no_stage = false;                                // ring-only arena: no stage walk map, no close-up stage scene, closed +Z barricade
+    std::vector<float> p6_screens;
     int8_t has_titantron = -1;                            // -1=auto, 0=no Titantron, 1=has Titantron (arena.json["has_titantron"])
     bool no_table = false;                                // no announce table / JR & King, continuous -Z barricade
     bool no_steps = false;                                // no steel ring steps (defaults to no_table)
@@ -594,6 +595,14 @@ std::string read_one(const std::filesystem::path& folder, Arena& a) {
             dst.push_back(static_cast<uint16_t>(v & 0xFFFFu));
         }
     };
+    if (j.contains("p6_screens") && j["p6_screens"].is_array()) {
+        for (auto& screen:j["p6_screens"]) {
+            if (a.p6_screens.size()>=12 || !screen.is_array() || screen.size()!=6) break;
+            bool valid=true;
+            for (auto& v:screen) if (!v.is_number() || !(v.get<float>()>=-4096 && v.get<float>()<=4096)) valid=false;
+            if (valid) for (auto& v:screen) a.p6_screens.push_back(v.get<float>());
+        }
+    }
     if (j.contains("stage_meshes")) parse_u16_list(j["stage_meshes"], a.stage_meshes);
     if (j.contains("stage_pals")) parse_u16_list(j["stage_pals"], a.stage_pals);
     auto parse_ovr_map = [](const json& obj, uint64_t lo, uint64_t hi, std::vector<Arena::PartOvr>& dst) {
@@ -2340,6 +2349,21 @@ bool arcade_arenas_in_play_bone_overrides(std::vector<std::tuple<uint32_t, uint1
 }
 
 // Returns custom N64 stage set mesh/palette arrays from arena.json["stage_meshes"/"stage_pals"], if present.
+int arcade_p6_stage() {
+    const int i=in_play.load();
+    if (i<0 || size_t(i)>=arenas.size() || arenas[i].game_cat!=CAT_BACKLASH) return 0;
+    const auto& id=arenas[i].id;
+    return id.size()==5 && id.rfind("p6_",0)==0 ? (id[3]-'0')*10+id[4]-'0' : 0;
+}
+
+int arcade_p6_screens(float* out) {
+    const int i=in_play.load();
+    if (i<0 || size_t(i)>=arenas.size() || arenas[i].game_cat!=CAT_BACKLASH) return 0;
+    const auto& data=arenas[i].p6_screens;
+    if (out) std::copy(data.begin(),data.end(),out);
+    return int(data.size()/6);
+}
+
 bool arcade_arenas_in_play_stage_set(std::vector<uint16_t>& meshes, std::vector<uint16_t>& pals) {
     meshes.clear();
     pals.clear();

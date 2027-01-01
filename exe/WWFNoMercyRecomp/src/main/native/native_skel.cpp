@@ -26,6 +26,7 @@ void arcade_wrestler_model_loaded_native(uint32_t desc);
 void arcade_wrestler_rom_scope_begin(uint32_t desc);
 void arcade_wrestler_rom_scope_end();
 
+bool arcade_p6_palette(int slot);
 namespace {
 
 // ---- 32-slot six-man engine RDRAM layout (mod/src/six_addrs.h) ----
@@ -825,7 +826,9 @@ void skel_pal_group_b(s32 arg0, P<s16> arg1, P<s8> arg2, s32 arg3) {
                 const s32 part_id = static_cast<s32>(static_cast<s8>(part_byte));
                 if (key_flags[part_id] == 8) {
                     const u32 part_addr = static_cast<u32>((slot * 0x5B0) + (part_id * static_cast<s32>(nm::consts::RecordSize::kModelPart)) + nm::addr::model_slot_parts);
-                    const s32 pal = static_cast<s32>(static_cast<s16>(head_pals[arg3]));
+                    const s32 pal = arcade_p6_palette(slot)
+                        ? static_cast<s32>(nm::ref<s16>(arg1.a + (0x24e - 0x218)))
+                        : static_cast<s32>(static_cast<s16>(head_pals[arg3]));
                     pal_group_guard_native(part_addr, tex, pal, 0x80, 0x20, 0, 0);
                     native::agm_set_part_colours(slot, P<void>(tex_entry.a), static_cast<s32>(*part_cursor), 0x80);
                 }

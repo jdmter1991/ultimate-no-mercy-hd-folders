@@ -828,6 +828,10 @@ std::string read_low(const std::filesystem::path& folder, LowModel& m) {
             if (at < 0 || at + 2 > LOW_DESC_BYTES || k < 0 || size_t(k) >= m.files.size()) return "a file field is out of range";
             lc.fields.push_back({ at, k });
             named[size_t(k)] = true;
+            if (at>=0x1e0 && at<=0x214 && !(at%4) && cj.value("skin_palette_runs",false)) {
+                if (size_t(k)+3 >= m.files.size()) return "missing skin palette files";
+                for (int shade=1;shade<=3;++shade) named[size_t(k)+shade]=true;
+            }
             if (size_t(k) + 1 < m.files.size()) named[size_t(k) + 1] = true;     // (its picture, if it's a palette)
         }
         for (size_t k = 0; k < m.files.size(); k++) if (named[k]) lc.numbered.push_back(int(k));
@@ -2509,6 +2513,9 @@ std::string read_one(const std::filesystem::path& path, Wrestler& w) {
     if (j.contains("music") && (j["music"].is_null() || (j["music"].is_string() && j["music"].get<std::string>().empty()))) w.music = 0;
     else if (!value("music", w.music, 255)) return "\"music\" must be 0-255";
     w.explicit_no_music = w.music == 0 && j.contains("music") && j["music"].is_number_integer();
+    // Generated Preview 6 folders provide their own audio. Also cover imports
+    // created before numeric None replaced null in their wrestler.json.
+    if (w.sid.rfind("backlash_p6_",0)==0 && w.music==0) w.explicit_no_music=true;
     if (j.contains("video") && (j["video"].is_null() || (j["video"].is_string() && j["video"].get<std::string>().empty()))) w.video = 0;
     else if (!value("video", w.video, 255)) return "\"video\" must be 0-255";
     if (!value("size", w.size, 255)) return "\"size\" must be 0-255";     // (2026-11-13, revbody)
@@ -4168,6 +4175,7 @@ std::mutex g_pack_rom_mu;
 size_t g_pack_rom_bytes_total = 0;
 uint64_t g_pack_rom_seq = 0;
 std::array<const PackRomFileCache*, ROM_OVR_SLOTS> g_slot_rom_pack{};
+std::array<bool, ROM_OVR_SLOTS> g_p6_palette{};
 const PackRomFileCache* g_active_wrestler_rom_pack = nullptr;
 
 const PackRomFileCache* get_pack_rom_cache(const std::filesystem::path& dir) {
@@ -4203,7 +4211,7 @@ const PackRomFileCache* get_pack_rom_cache(const std::filesystem::path& dir) {
 void wrestler_model_loaded_impl(uint32_t desc) {
     const int slot = slot_of(desc);
     if (slot < 0) return;
-    if (slot < ROM_OVR_SLOTS) g_slot_rom_pack[size_t(slot)] = nullptr;
+    if (slot < ROM_OVR_SLOTS) {g_p6_palette[size_t(slot)]=false; g_slot_rom_pack[size_t(slot)] = nullptr;}
     for (size_t li = 0; li < leases.size(); li++)
         if (leases[li].model >= 0 && leases[li].slot == slot) lease_end(int(li));
 }
@@ -4221,7 +4229,10 @@ int32_t wrestler_low_model_impl(uint8_t* rdram, int32_t i, int32_t c_in, uint32_
     const int32_t c = c_in & 3;
     const PTR(void) model = PTR(void)(model_in);
     const int slot_id = slot_of(uint32_t(model));
-    if (slot_id >= 0 && slot_id < ROM_OVR_SLOTS) g_slot_rom_pack[size_t(slot_id)] = nullptr;
+    if (slot_id >= 0 && slot_id < ROM_OVR_SLOTS) {
+        g_slot_rom_pack[size_t(slot_id)] = nullptr;
+        g_p6_palette[size_t(slot_id)] = i>=0 && size_t(i)<wrestlers.size() && wrestlers[size_t(i)].sid.rfind("backlash_p6_",0)==0;
+    }
     if (i < 0 || size_t(i) >= wrestlers.size() || !model) return 0;
     if (slot_id >= 0 && slot_id < ROM_OVR_SLOTS && !wrestlers[size_t(i)].rom_files_dir.empty()) {
         g_slot_rom_pack[size_t(slot_id)] = get_pack_rom_cache(wrestlers[size_t(i)].rom_files_dir);
@@ -7279,3 +7290,5 @@ void arcade_wrestlers_register_exports() {
     recomp::overlays::register_base_export("recomp_arcade_wrestler_class", wrestler_class);   // (rostertags, 2026-11-21)
     recomp::overlays::register_base_export("recomp_arcade_rivals", rivals_of);
 }
+
+bool arcade_p6_palette(int slot) { return slot>=0 && slot<ROM_OVR_SLOTS && g_p6_palette[size_t(slot)]; }

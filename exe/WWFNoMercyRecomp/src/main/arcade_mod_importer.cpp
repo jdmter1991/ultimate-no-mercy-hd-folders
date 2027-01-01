@@ -505,7 +505,8 @@ void patch_wrestler_json_model(
     }
     // Extracted WM2000 ROM hacks play their own theme.bin+theme.meta (or neutral fallback when absent);
     // never leave a raw WM2000 slot ID that would leak mismatched stock No Mercy pyro/lighting FX.
-    j["music"] = nullptr;
+    if (j.value("id",std::string()).rfind("backlash_p6_",0)==0) j["music"]=0;
+    else j["music"] = nullptr;
     if (body_type >= 0) {
         (void)body_type;
     }
@@ -775,6 +776,10 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
     constexpr int STATES[4][4] = { { 0, 0, 0, 0 }, { 1, 1, 3, 0x20 }, { 1, 0, 3, 0 }, { 0, 1, 2, 0x20 } };
 
     std::set<int> ff(std::begin(kNmFileFields), std::end(kNmFileFields));
+    if (p6) {
+        ff.insert(170); ff.insert(172);
+        for (int k=0xe0;k<=0x248;k+=4) ff.insert(k);
+    }
     const ri::Bytes* f1 = nmp.get(1);
     if (!f1) {
         fprintf(stderr, "[mod-rom-extract] NMPlus file 1 missing\n");
@@ -810,7 +815,7 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
         try {
             std::vector<ri::Bytes> descs;
             std::vector<std::vector<int>> keeps;
-            std::set<uint32_t> named;
+            std::set<uint32_t> named, companions;
             int body_type = 2;
             int c_body[4] = { 2, 2, 2, 2 };
             int c_skin[4] = { 0, 0, 0, 0 };
@@ -843,18 +848,35 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
                 // and must come from the ROM's extracted descriptor c0..3.bin.
                 keep.insert(0x254);
 
+                if (p6) {
+                    // Preview 6 moved the head lookup to 800491C0 and expanded it
+                    // from eight to twelve entries. Also supply it for beard-only looks.
+                    const unsigned shade=ms[0][0x256];
+                    if (shade>=12) throw std::runtime_error("invalid Preview 6 hair colour");
+                    const auto pal=ri::be16(*rom_bytes,0x49dc0+2*shade);
+                    ri::put_be16(ms[0].data()+0x24e,pal);
+                    companions.insert(pal);
+                }
                 const ri::Bytes& d = ms[0];
                 if (c == 0) first_raw = d;
                 for (int k = 0; k < 0x270; k += 2) {
                     const uint32_t v = ri::be16(d, size_t(k));
-                    if (keep.count(k) || !ff.count(k) || !ours(v)) continue;
+                    if (keep.count(k) || !ff.count(k)) continue;
+                    // The native skeleton adds a skin-dependent offset to tattoo IDs.
+                    // Preserve the whole run even if a companion matches Rev 1.
+                    const bool skin = p6 && k>=0x1e0 && k<=0x214;
+                    const bool pair = p6 && ((k>=0xe0 && k<0x1e0) || (k>=0x240 && k<=0x248));
+                    if ((skin || pair) && v>=0x800 && v<0x7ffc && nmp.get(v)) {
+                        for (unsigned delta=1;delta<=(skin?3u:1u);++delta)
+                            if (nmp.get(v+delta)) companions.insert(v+delta);
+                    } else if (!ours(v)) continue;
                     named.insert(v);
                 }
                 descs.push_back(d);
                 keeps.emplace_back(keep.begin(), keep.end());
             }
 
-            std::set<uint32_t> want;
+            std::set<uint32_t> want=companions;
             for (uint32_t v : named) {
                 want.insert(v);
                 if (ours(v + 1u)) want.insert(v + 1u);
@@ -887,6 +909,7 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
                 e["descriptor"] = ri::strf("c%d.bin", c);
                 e["keep"] = keeps[size_t(c)];
                 e["fields"] = fl;
+                if (p6) e["skin_palette_runs"]=true;
                 cos.push_back(e);
             }
             ri::ojson mj = ri::ojson::object();
@@ -911,7 +934,8 @@ int extract_nmplus_models(const json& spec, const ri::RomFiles& nm) {
             // mod pack root (_rom_files/<XXXX>.bin) so the scoped native file loader serves them for
             // this pack's wrestlers during skel_textures() without affecting stock wrestlers.
             {
-                const fs::path pack_rf = out_dir.parent_path() / "_rom_files";
+                const fs::path pack_rf = (p6 ? out_dir : out_dir.parent_path()) / "_rom_files";
+                if (p6) fs::create_directories(pack_rf);
                 for (uint32_t hpal = 0x1EB1u; hpal <= 0x1EB8u; ++hpal) {
                     if (!ours(hpal)) continue;
                     const fs::path dst = pack_rf / ri::strf("%04X.bin", hpal);
@@ -1042,6 +1066,7 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
             const auto& v=use?raw:fallback->slots;
             slots.push_back({use?mapped[i]:int(be16(v,t)),v[t+2]&1,v[t+3]&1,v[t+4]&1});
         }
+        w["rom_files_dir"]="_rom_files";
         w["source"]["unmatched_moves"]=missing;
         w["based_on"]=strf("0x%04X",fallback->id);
         std::string packed;
@@ -1053,16 +1078,20 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
         if (j==83 || j==84 || j==86) w["class"]="announcer";
         write_file(dir/"moves.json",nlohmann::json{{"slots",slots}}.dump());
         // Preview 6's relocated entrance and sound tables, not the Rev 1 slot IDs.
-        const int slot=rom.at(off+4), video=rom.at(off+5);
+        for (int c=0;c<4;c++) {
+        const int slot=rom.at(off+20*c+4), video=rom.at(off+20*c+5);
+        if (c && slot==rom.at(off+4) && video==rom.at(off+5)) continue;
+        const auto media=c ? dir/strf("entrance_c%d",c) : dir;
+        fs::create_directories(media);
         const int song=be16(rom,0x1fed00+12*slot);
         const int sound=be16(rom,0x1ff3f0+2*song);
         if (sound<209) {
             if (!themes.count(sound))
-                themes.emplace(sound,bank_sound_folder(rom,music,sound,ojson{{"slot",slot},{"song",song}},bank_word));
+                themes.emplace(sound,bank_sound_folder(rom,music,sound,ojson{{"slot",slot},{"song",song},{"preview6",true}},bank_word));
             const auto& theme=themes.at(sound);
-            write_file(dir/"theme.bin",theme.bin);
-            write_file(dir/"theme.meta",theme.meta);
-            w["source"]["theme"]=theme.about;
+            write_file(media/"theme.bin",theme.bin);
+            write_file(media/"theme.meta",theme.meta);
+            if(!c) w["source"]["theme"]=theme.about;
         }
         // Preview 6's LOAD TRON routine uses 72 consecutive files per clip.
         if (video>0 && video<=63) {
@@ -1082,8 +1111,9 @@ std::vector<std::pair<std::string,std::string>> backlash_folders(Roms& R, const 
                     }
                 } else throw std::runtime_error("Invalid Preview 6 video "+std::to_string(video));
             }
-            write_file(dir/"video.bin",frames);
-            w["source"]["video"]=video;
+            write_file(media/"video.bin",frames);
+            if(!c) w["source"]["video"]=video;
+        }
         }
         write_file(dir/"wrestler.json",w.dump(2));
         spec["jobs"].push_back({{"ordinal",j},{"out_dir",to_utf8(dir)},{"sid",sid}});

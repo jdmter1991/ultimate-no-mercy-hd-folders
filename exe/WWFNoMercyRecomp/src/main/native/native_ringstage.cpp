@@ -60,6 +60,7 @@ extern "C" void func_800E30D8(uint8_t* rdram, recomp_context* ctx);   // the sta
 
 void arcade_arenas_take_in_play(int venue, int arcade);   // (src/main/arcade_arenas.cpp: the arena choice -- the folder arena or stock shell in play, at each build)
 bool arcade_arenas_no_stage();
+int arcade_p6_stage();
 bool arcade_arenas_is_wwe12_or_wwe13();       // (src/main/arcade_arenas.cpp: ring-only arena without stage walk map)
 float arcade_view_aspect_native();             // (src/main/arcade_view.cpp: live output viewport aspect ratio)
 bool arcade_arenas_entrance_start(float* x, float* z); // (src/main/arcade_arenas.cpp: ringside spawn point)
@@ -137,7 +138,26 @@ const bool qa = std::getenv("WCW_QA_STATE") != nullptr;
 inline int cell_at(int i, int k) { return (i < 0 || k < 0 || i >= ra.w || k >= ra.h) ? 255 : ra.cells[size_t(k) * size_t(ra.w) + size_t(i)]; }
 // the ground under a place: the map's heights, between its cells' middles (cells not walkable don't count: a man thrown past an
 // edge stands at the edge's height)
+// Centreline vertices from Preview 6 packed stage meshes in world units
+// (stage root Z=1500). Preserve the stock floor outside the aisle.
+static int p6_stage=0;
 f32 ground(f32 x, f32 z) {
+    if (p6_stage && z>=300 && std::fabs(x)<=120) {
+        auto rise=[z](float start,float end,float low,float high){
+            return low+(high-low)*std::clamp((z-start)/(end-start),0.f,1.f);
+        };
+        switch (p6_stage) {
+            case 2: case 3:
+                if (z<1010) return rise(530,1010,0,50);
+                if (z<1480) return rise(1010,1480,50,90);
+                if (z<1960) return rise(1480,1960,90,140);
+                return rise(1960,2430,140,180);
+            case 5: case 9: case 10: return 0;
+            case 7: return rise(1660,2920,0,160);
+            case 11: return z<1680 ? rise(1020,1680,0,80) : rise(1680,2480,80,160);
+            default: return z<1640 ? rise(1020,1640,0,80) : rise(1640,2280,80,160);
+        }
+    }
     if (!ra.on || z < (f32)ra.z0) return 0.0f;
     f32 fx = (x - (f32)ra.x0) / (f32)GRID - 0.5f, fz = (z - (f32)ra.z0) / (f32)GRID - 0.5f;
     int i = (int)(fx + 1000.0f) - 1000, k = (int)(fz + 1000.0f) - 1000;
@@ -232,6 +252,7 @@ void take(u32 table, int venue, int arcade) {
     const int a = map_of_venue(venue);
     const u32 at = map_at(a);
     ra = Map();
+    p6_stage=arcade_p6_stage();
     map_taken++;
     if (!arcade_arenas_no_stage() && at && take_map(at, ra)) {
         const u32 own = arena_own_walk_map(at);   // (wwe13scale 2026-11-30: a folder arena's own walk, made from its own pieces)

@@ -581,6 +581,27 @@ FolderTheme bank_sound_folder(const Bytes& rom, const Bytes& sel_ram, int sound,
     // the rate the game plays it at: OUT_RATE 2^((tuning + 48) / 12), the tuning a float in the record's last word
     uint32_t tb = be32(meta, 0xD4); float tf; memcpy(&tf, &tb, 4);
     double tune = tf;
+    // The modified bank is already at the folder player's native pitch.
+    // Keep its ADPCM, predictor table and loop points together.
+    if (extra.value("preview6",false)) {
+        FolderTheme r;
+        r.bin=T.data; r.meta=meta;
+        // The folder decoder treats -48 as its native rate sentinel.
+        // Translate fine tuning into that decoder's alternate clock.
+        if (tune != -48.) {
+            const float adjusted=float(tune+12.*std::log2(double(THEME_RATE)/OUT_RATE));
+            uint32_t bits; std::memcpy(&bits,&adjusted,4);
+            put_be32(r.meta.data()+0xd4,bits);
+        }
+        r.about=extra;
+        r.about["instrument"]=T.instrument; r.about["sound"]=sound;
+        r.about["rom_offset"]=strf("0x%X",T.base); r.about["bytes"]=T.len;
+        r.about["loops"]=T.loops; r.about["rate"]=THEME_RATE;
+        r.about["seconds"]=py_round(double(T.data.size()/9*16)/THEME_RATE,1);
+        r.about["loop_from_s"]=py_round(double(be32(meta,0xA0))/THEME_RATE,1);
+        r.about["made"]="original Preview 6 VADPCM";
+        return r;
+    }
     double src_rate = OUT_RATE * std::pow(2.0, (tune + 48.0) / 12.0);
     // decoded (its loop end the sound's end when it loops)
     int32_t order = s32(be32(meta, 0x18)), npred = s32(be32(meta, 0x1C));

@@ -47,6 +47,7 @@ static unsigned forge_outfit[16]{};
 void forge_set_texture_slot(int s,unsigned id) {forge_outfit[s]=id+1;}
 std::vector<std::filesystem::path> arcade_wrestlers_hd_pictures();     // (arcade_wrestlers.cpp)
 std::filesystem::path arcade_arenas_picture(int& which);      // ([wwe13 2026-11-28] arcade_arenas.cpp: the folder arena in play's pieces file)
+int arcade_p6_screens(float*);
 bool arcade_arenas_stock_shell_active();                      // (arcade_arenas.cpp: neutral WWE '13 stadium shell active for stock No Mercy ring arena)
 int arcade_arenas_stock_shell_venue();                        // (arcade_arenas.cpp: active stock venue 0..9 when stock_shell is active, else -1)
 bool arcade_arenas_classic_wwe13_active();                    // (arcade_arenas.cpp: classic No Mercy N64 floor, barricade, 2D crowd & stands inside WWE '13 arena)
@@ -6835,6 +6836,43 @@ static int ensure_hiac_fence_tex() {
     return g_hiac_fence_tex_;
 }
 
+static void draw_p6_movie(Frame& f) {
+    float slots[12];
+    const int count=arcade_p6_screens(slots);
+    if (!count || !f.cam[0].valid || !see_ok_ || f.last_3d_draw<0 ||
+        size_t(f.last_3d_draw)>=f.draws.size() || !arcade_media_video_on() || !arcade_media_video_picture()) return;
+    const auto ref=f.draws[f.last_3d_draw];
+    const u32 index=u32(f.xf.size());
+    Xf xf{}; xf.kind=1; xf.a.q[3]=xf.a.sign=1;
+    xf.a.s[0]=xf.a.s[1]=xf.a.s[2]=1; xf.b=xf.a; f.xf.push_back(xf);
+    Draw d{}; d.tex=-4; d.zmode=1; d.cms=d.cmt=2;
+    d.start=u32(f.idx.size()); d.count=6*count;
+    std::memcpy(d.sc,ref.sc,sizeof(d.sc));
+    std::memcpy(d.cb.vp,ref.cb.vp,sizeof(d.cb.vp));
+    static const int comb[16]={1,8,4,7,1,7,4,7,1,8,4,7,1,7,4,7};
+    std::memcpy(d.cb.comb,comb,sizeof(comb));
+    d.cb.uv[0]=d.cb.uv[1]=1; d.cb.mat[0]=3; d.cb.mat[1]=0.32f; d.cb.mat[3]=1.36f;
+    for (int i=0;i<4;i++) d.cb.prim[i]=d.cb.env[i]=1;
+    for (int i=0;i<count;i++) {
+        const float* p=slots+6*i;
+        const float angle=p[5]*0.017453293f;
+        for (int corner:{0,1,2,2,1,3}) {
+            V v{}; v.xf=index; v.r=v.g=v.b=v.a=255;
+            v.s=float(corner&1); v.t=float(corner>>1);
+            const float dx=(2*v.s-1)*p[3];
+            v.x=v.px=-p[0]+dx*std::cos(angle);
+            v.y=v.py=p[1]+(1-2*v.t)*p[4];
+            v.z=v.pz=p[2]-dx*std::sin(angle)-4;
+            f.idx.push_back(u32(f.v.size())); f.v.push_back(v);
+        }
+    }
+    const size_t ins=size_t(++f.last_3d_draw);
+    f.draws.insert(f.draws.begin()+ins,d);
+    spans_.insert(spans_.begin()+std::min(ins,spans_.size()),UvSpan{1e30f,-1e30f,1e30f,-1e30f,0,0,false});
+    static bool logged=false;
+    if (!logged) { std::fprintf(stderr,"[view] Preview 6 video on %d stage screen(s)\n",count); logged=true; }
+}
+
 static void draw_hiac_3d(Frame& f) {
     native::HiacRenderSnapshot snap{};
     if (!native::hiac_get_render_snapshot(&snap) || !snap.active) return;
@@ -8225,6 +8263,7 @@ void frame_begin() {
         // Emit native 3D target triangles & Hold-Focus circular aim pads once per frame right after
         // all 3D world geometry (ring, crowd, wrestlers) and before 2D HUD draws.
         if (building_.last_3d_draw >= 0 && last_rdram_ != nullptr) {
+            draw_p6_movie(building_);
             draw_hiac_3d(building_);
             native::targeting_get_render_state(&g_tgt_state_);
             draw_targeting_3d(Mem{ last_rdram_ }, building_);
@@ -8355,6 +8394,7 @@ void start_window() { if (enabled_() && !thread_.joinable()) thread_ = std::thre
 void set_hd_pack(int man, u32 addr) { if (man >= 0 && man < HD_MEN) hd_pack_[man] = addr; }
 // Whether the arena in play has Titantron movie screens.
 bool arena_has_screens() {
+    if (arcade_p6_screens(nullptr)) return true;
     w13_sync();
     if (!w13_ || !w13_->ok) return false;
     for (const auto& d : w13_->draws) if (d.flags & W13_MOVIE_SCREEN) return true;
